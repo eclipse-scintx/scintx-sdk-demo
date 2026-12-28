@@ -1,0 +1,52 @@
+# SPDX-License-Identifier: EPL-2.0
+# Keep Eclipse's gateway, database, policies and recorded fixtures together.
+# See docs/OFFICIAL.md for the pinned checkout and isolated environment file.
+name: scintx-m2-official
+
+x-core: &core "${SCINTX_CORE_DIR:?Set SCINTX_CORE_DIR to the Eclipse milestone-2 checkout}/compose.yaml"
+x-reference: &reference
+  SCINTX_REFERENCE_MODE: official
+  SCINTX_TOKEN: ""
+x-samples: &samples
+  - type: bind
+    source: ./samples/official.json
+    target: /app/samples/outcomes.json
+    read_only: true
+    bind: {create_host_path: false}
+
+services:
+  postgres:
+    extends: {file: *core, service: postgres}
+  fixtures:
+    extends: {file: *core, service: fixtures}
+  gateway:
+    extends: {file: *core, service: gateway}
+    networks: [default, client]
+
+  java:
+    extends: {file: compose.m2.yaml, service: java}
+    environment: *reference
+    volumes: *samples
+  node:
+    extends: {file: compose.m2.yaml, service: node}
+    environment: *reference
+    volumes: *samples
+  python:
+    extends: {file: compose.m2.yaml, service: python}
+    environment: *reference
+    volumes: *samples
+  sample-catalog:
+    extends: {file: compose.m2.yaml, service: sample-catalog}
+    environment:
+      SCINTX_REFERENCE_MODE: official
+
+networks:
+  client: {}
+
+volumes:
+  postgres-data: {}
+  gateway-data: {}
+  java-jobs: {}
+  node-jobs: {}
+  python-jobs: {}
+  sample-catalog: {}

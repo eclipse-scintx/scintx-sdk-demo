@@ -1,0 +1,17 @@
+{
+  "name": "scintx-sdk-demos",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "dev": "docker compose up --build",
+    "start": "docker compose up --build --detach --wait",
+    "stop": "docker compose down",
+    "build": "docker compose build",
+    "test": "node --test tests/*.test.mjs",
+    "test:reference": "python tests/m2_reference.py"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}
