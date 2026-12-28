@@ -1,0 +1,3 @@
+name: scintx-m2-registries
+include:
+  - ./compose.m2.yaml
