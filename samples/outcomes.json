@@ -1,0 +1,36 @@
+{
+  "samples": [
+    {
+      "action": "allow",
+      "purl": "pkg:npm/scintx-demo-allow@1.0.0",
+      "file": "scintx-demo-allow-1.0.0.tgz",
+      "sha256": "34bbb38f2287429d184d7defe88ecab2a81a7eca80e486768c602c447bf218c0",
+      "sha384": "73e677ac01a25df42e340ec4098cc36ac7eb564ab13c76ac684a914bd3e469f27ae9cac03e0041852f30da4869c86628",
+      "sha512": "ce7d7637a61e69b16dba8501f64eecc5ad50ce9b9fb030071777de51b4ad1a1f029391848665c2ed0ecb8c830b9e1e8b3f1e44cad4f8f81361d73154324896be"
+    },
+    {
+      "action": "review",
+      "purl": "pkg:npm/scintx-demo-review@1.0.0",
+      "file": "scintx-demo-review-1.0.0.tgz",
+      "sha256": "a24e19ac5cb402f1dc4a4720488dc026c1db9b2b5ddde4d035b4755a07565cf2",
+      "sha384": "f472cc039de6f971de6cc332b2f79ef4e7480142da1a05d76cfc40017bf00c0f984e1eeb95ad514a51c4f3ede6dc4f0d",
+      "sha512": "841084ad01b1f05749cc7cccc9bad014f151e60abfdcd073f500126c00d69013fb7f7579778b9b43e628969cd065771058433550cdb46a01ad6b4a2002d7ef7b"
+    },
+    {
+      "action": "deny",
+      "purl": "pkg:npm/scintx-demo-deny@1.0.0",
+      "file": "scintx-demo-deny-1.0.0.tgz",
+      "sha256": "f45ed45129ba79581f0f7165c41fb38961698cf8b1981410cd7b7df3e467e6d2",
+      "sha384": "bc53785e21763204ac1245683255d81e1abbac5e8ea77482efb6e2bf23fe77d8c93a0d06a6bcf949e16462e51ebf2e8a",
+      "sha512": "784a5b96fa1056003d1a51f792e3564c5b54f95f7cf24bacb2bbb61a177550d9390e393d48e493735c663cbe8bee324f111a5fa6736063a2d5f1c18cf29e4281"
+    },
+    {
+      "action": "defer",
+      "purl": "pkg:npm/scintx-demo-defer@1.0.0",
+      "file": "scintx-demo-defer-1.0.0.tgz",
+      "sha256": "1651dfb6efbd4e9a9e694064f85e40893b5a563527bcd50073dc7d35e957426b",
+      "sha384": "3182da3f10bc4df487377e6f8eeb8145644464cd2fa9383e638106471fcccd4001d7672ade8c695f70a435ee0d4a403a",
+      "sha512": "ab2ea3ad131cbd21436eb5a23c0a223e07fb1016a9ebf8e44fd6fde52ced1d990415c07b489ef7229ae2f5650f2ff186216ee65a1be7f94a3808e116f77e76e4"
+    }
+  ]
+}

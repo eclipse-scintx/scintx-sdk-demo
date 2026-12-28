@@ -1,0 +1,36 @@
+{
+  "referenceMode": "official",
+  "samples": [
+    {
+      "key": "m2-clean",
+      "label": "No matching recording",
+      "purl": "pkg:npm/lodash@4.18.0",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "m2-review",
+      "label": "High severity",
+      "purl": "pkg:npm/lodash@4.17.20",
+      "action": "review",
+      "status": "completed"
+    },
+    {
+      "key": "m2-deny",
+      "label": "Critical vulnerability",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+      "action": "deny",
+      "status": "completed"
+    },
+    {
+      "key": "m2-defer",
+      "label": "SHA-256 of empty input",
+      "digest": {
+        "algorithm": "sha256",
+        "value": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "action": "defer",
+      "status": "failed"
+    }
+  ]
+}

@@ -1,0 +1,16 @@
+node_modules/
+dist/
+target/
+.venv/
+__pycache__/
+*.py[cod]
+.pytest_cache/
+.env
+.env.*
+!.env.example
+*.log
+.reference/
+coverage/
+*.tgz
+!/samples/node-lode-demo-0.0.1.tgz
+!/samples/scintx-demo-*-1.0.0.tgz

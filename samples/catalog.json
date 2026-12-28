@@ -1,0 +1,185 @@
+{
+  "java": [
+    {
+      "key": "inkwell-syntax",
+      "label": "Inkwell Syntax",
+      "purl": "pkg:maven/org.example.inkwell/inkwell-syntax@2.3.1",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "canopy-outline",
+      "label": "Canopy Outline",
+      "purl": "pkg:maven/org.example.inkwell/canopy-outline@1.7.2",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "quartz-keymap",
+      "label": "Quartz Keymap",
+      "purl": "pkg:maven/org.example.inkwell/quartz-keymap@0.9.4",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "folio-preview",
+      "label": "Folio Preview",
+      "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0",
+      "action": "review",
+      "status": "completed"
+    },
+    {
+      "key": "brass-indent",
+      "label": "Brass Indent",
+      "purl": "pkg:vscode-extension/brassworks/brass-indent@1.2.0",
+      "action": "deny",
+      "status": "completed"
+    },
+    {
+      "key": "glyph-bridge",
+      "label": "Glyph Bridge",
+      "purl": "pkg:maven/org.example.inkwell/glyph-bridge@0.6.3",
+      "action": "defer",
+      "status": "partial"
+    },
+    {
+      "key": "java-theme-upload",
+      "label": "OpenJavaesque theme archive",
+      "file": "openjavaesque-theme-0.0.1.vsix",
+      "action": "defer",
+      "status": "failed"
+    },
+    {
+      "key": "java-theme-digest",
+      "label": "OpenJavaesque theme SHA-256",
+      "digest": {
+        "algorithm": "sha256",
+        "value": "ac36bec56a889742ceb06ee755d3bff7adf27a14909cb2e4008b820c30a86a86"
+      },
+      "action": "defer",
+      "status": "failed"
+    }
+  ],
+  "node": [
+    {
+      "key": "lode-stream-kit",
+      "label": "Lode Stream Kit",
+      "purl": "pkg:npm/lode-stream-kit@3.2.0",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "lode-tar-index",
+      "label": "Lode Tar Index",
+      "purl": "pkg:npm/lode-tar-index@1.5.3",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "lode-line-map",
+      "label": "Lode Line Map",
+      "purl": "pkg:npm/lode-line-map@0.11.1",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "lode-route-table",
+      "label": "Lode Route Table",
+      "purl": "pkg:npm/lode-route-table@2.7.0",
+      "action": "review",
+      "status": "completed"
+    },
+    {
+      "key": "lode-cache-relay",
+      "label": "Lode Cache Relay",
+      "purl": "pkg:npm/lode-cache-relay@1.0.8",
+      "action": "deny",
+      "status": "completed"
+    },
+    {
+      "key": "lode-schema-lens",
+      "label": "Lode Schema Lens",
+      "purl": "pkg:npm/lode-schema-lens@0.4.2",
+      "action": "defer",
+      "status": "failed"
+    },
+    {
+      "key": "node-archive-upload",
+      "label": "Node Lode package archive",
+      "file": "node-lode-demo-0.0.1.tgz",
+      "action": "defer",
+      "status": "failed"
+    },
+    {
+      "key": "node-archive-digest",
+      "label": "Node Lode package SHA-384",
+      "digest": {
+        "algorithm": "sha384",
+        "value": "a8be1cef4020975600fc2a0cfddc22c966a0e66101f5f5e6a141370c4e0e2d5504f7865344c69b88c879f0648ed33b77"
+      },
+      "action": "defer",
+      "status": "failed"
+    }
+  ],
+  "python": [
+    {
+      "key": "tallyfinch-tables",
+      "label": "Tallyfinch Tables",
+      "purl": "pkg:pypi/tallyfinch-tables@1.8.2",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "tallyfinch-labels",
+      "label": "Tallyfinch Labels",
+      "purl": "pkg:pypi/tallyfinch-labels@0.5.1",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "tallyfinch-metrics",
+      "label": "Tallyfinch Metrics",
+      "purl": "pkg:pypi/tallyfinch-metrics@2.1.3",
+      "action": "allow",
+      "status": "completed"
+    },
+    {
+      "key": "tallyfinch-reader",
+      "label": "Tallyfinch Reader",
+      "purl": "pkg:pypi/tallyfinch-reader@0.12.0",
+      "action": "review",
+      "status": "completed"
+    },
+    {
+      "key": "tallyfinch-bundle",
+      "label": "Tallyfinch Bundle",
+      "purl": "pkg:pypi/tallyfinch-bundle@1.3.5",
+      "action": "deny",
+      "status": "completed"
+    },
+    {
+      "key": "tallyfinch-schema",
+      "label": "Tallyfinch Schema",
+      "purl": "pkg:pypi/tallyfinch-schema@0.7.4",
+      "action": "defer",
+      "status": "partial"
+    },
+    {
+      "key": "python-wheel-upload",
+      "label": "Pip Stop wheel",
+      "file": "pip_stop_demo-0.0.1-py3-none-any.whl",
+      "action": "defer",
+      "status": "failed"
+    },
+    {
+      "key": "python-wheel-digest",
+      "label": "Pip Stop wheel SHA-512",
+      "digest": {
+        "algorithm": "sha512",
+        "value": "81a4e5b75bbbc293e31ff2e0b4b176f5324e830bcdb1829c6d90a648511ddcf01772dd4e0e5c98a629ae7f305552f3e0992c94e3beef7f77421b7f01b76bf18a"
+      },
+      "action": "defer",
+      "status": "failed"
+    }
+  ]
+}

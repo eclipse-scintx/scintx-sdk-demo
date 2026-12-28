@@ -1,0 +1,12 @@
+{
+  "description": "Registry action each demo registry takes for the gateway conformance cases. The gateway reports a policy verdict and evidence status; these actions are the demos' own publication rule: a violation other than provider-run-incomplete denies, any other verdict than satisfied or any evidence status other than complete defers, a needs-review annotation sends a satisfied result to review, and a satisfied result with complete evidence is allowed.",
+  "cases": {
+    "01-readme-lodash": "deny",
+    "02-clean-package": "allow",
+    "44-ossi4-pypi-dot": "allow",
+    "50-oss-401-partial": "defer",
+    "63-both-500-failed": "defer",
+    "09-digest-sha256": "defer",
+    "11-content-upload": "defer"
+  }
+}
