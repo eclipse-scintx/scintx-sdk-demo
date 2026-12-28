@@ -1,0 +1,120 @@
+# Registry and gateway reference
+
+## Start the apps
+
+Use Docker Desktop or Docker Engine with the current Docker Compose plugin. Run this command from the demo repository root.
+
+```sh
+docker compose up --build -d --wait
+```
+
+The first build downloads the [pinned sources](#matching-source-revisions), images and dependencies. Check progress with `docker compose ps`. Once all six services are healthy, open a registry on the same machine.
+
+| Service | Default address | Integration |
+| --- | --- | --- |
+| OpenJavaesque | [localhost:8081](http://localhost:8081/) | Java scanner and worker |
+| The Node Lode | [localhost:8082](http://localhost:8082/) | Node host with the TypeScript SDK |
+| The Pip Stop | [localhost:8083](http://localhost:8083/) | Python upload handler and worker |
+| Gateway | [localhost:8080/readyz](http://localhost:8080/readyz) | Readiness check |
+
+Keep the demo on localhost. Anyone with access can open **Admin** without signing in. Follow the [browser walkthrough](RUNBOOK.md#follow-a-package-through-review) or [submit a job with curl](#registry-http-api).
+
+### Settings
+
+The defaults work without an environment file. To change them, copy [.env.example](../.env.example) to `.env`, edit the values and rerun the startup command.
+
+| Variable | Purpose |
+| --- | --- |
+| `JAVA_PORT`, `TYPESCRIPT_PORT`, `PYTHON_PORT`, `GATEWAY_PORT` | Change the localhost ports. |
+| `SCINTX_SEED_SAMPLES` | Set to `0` before the first run for empty catalogs. Existing volumes retain saved jobs. |
+| `SCINTX_TOKEN` | Optional test token for gateway calls. Use only disposable credentials on the demo's HTTP network. |
+
+## Registry HTTP API
+
+The browser sends requests to the registry. Gateway credentials stay on the server. Try these examples against The Node Lode, or use port 8081 for Java or 8083 for Python.
+
+```sh
+registry=http://localhost:8082
+curl -sS -H 'Content-Type: application/json' \
+  -d '{"purl":"pkg:npm/scintx-demo-review@1.0.0"}' "$registry/jobs"
+curl -sS -H 'Content-Type: application/json' \
+  -d '{"digest":{"algorithm":"sha256","value":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}}' "$registry/jobs"
+curl -sS -F 'content=@samples/scintx-demo-review-1.0.0.tgz' "$registry/jobs"
+```
+
+The form accepts SHA-256, SHA-384 and SHA-512 with or without the algorithm prefix. Upload one nonempty file up to 64 MiB. The gateway records the supplied digest or the uploaded file's SHA-256 and size.
+
+| Route | Result |
+| --- | --- |
+| `POST /jobs` | Create a private job. Check for a gateway receipt before assuming the scan started. |
+| `GET /jobs/{id}` | Read the job, activity, snapshot, evidence, policy report and publication action when available. Use the registry's `id` here. |
+| `GET /api/scans` | List public, private and pending scans for the operator. |
+| `GET /api/examples` | Look up starter job IDs. |
+| `GET /packages` | List published releases. |
+| `GET /api/registry` | Read the language, name and monitoring mode. |
+| `GET /api/registry-source` | Inspect the code in **SDK snippets**. Node also serves `/api/plugin-source`. |
+| `POST /api/reset-submissions` | Send `{"confirm":true}` to clear manual jobs in this registry. Starter jobs, other registries and gateway records remain. |
+
+## Gateway operations
+
+The registry calls the gateway through its [SDK](RUNBOOK.md#sdk-calls-by-language). The registry job's `submissionId` identifies the corresponding gateway submission.
+
+| Gateway route | Purpose |
+| --- | --- |
+| `GET /healthz` and `GET /readyz` | Check process health and readiness. |
+| `POST /v1/submissions` | Submit a package URL or digest as JSON, or a file as multipart data. HTTP 202 includes a receipt. |
+| `GET /v1/submissions/{id}` | Read the state, submitted artifact, timestamps and available evidence. |
+| `GET /v1/submissions/{id}/policy-report` | Retrieve the policy verdict, evidence status, violations, annotations and unresolved rules. |
+| `GET /v1/submissions/{id}/aggregate-report` | Retrieve provider results. The [integration test](../tests/m2_reference.py) compares these with the registry's saved evidence. |
+
+The registry saves the ID from the receipt before polling. A `Location` header cannot replace a missing receipt. If acceptance is uncertain and the ID is unknown, the job stays private. Repeating the upload could start a second scan.
+
+- `accepted` and `running` indicate work in progress. A pending report can return HTTP 409. The worker can retry the read.
+- Timeouts and cancellation can end a wait while the gateway continues. Resume with the saved ID. Several reads may observe completion, so the registry records the result only while the job is pending.
+- `completed`, `partial` and `failed` end the scan. A completed scan can still contain a blocking finding. Check provider status even if the findings list is empty.
+- A malformed PURL can return HTTP 422 before the gateway assigns an ID. A valid file or digest can receive an ID and later fail with `unsupported_artifact`. Both adapters require a PURL and report `unsupported_artifact_input` for those inputs.
+
+## Gateway policy report
+
+The demos use `baseline-security`. Conflicting reports produce an error and keep the release private. Otherwise, the following rules apply in order.
+
+1. **Deny** if the verdict is `violated` and any violation differs from `provider-run-incomplete`.
+2. **Defer** if the verdict is not `satisfied` or the evidence is incomplete.
+3. **Review** if `needs-review` appears in the annotations.
+4. **Publish** the remaining releases in the catalog.
+
+Both setups replay the [same Eclipse examples](OFFICIAL.md#follow-a-decision). The default [replay service](../scripts/serve-fixtures.py) also supports [additional sample inputs](../samples/README.md).
+
+## Before a production rollout
+
+- Check live provider coverage, quotas and failures for each ecosystem and input type. Files and digests need adapters that can assess them.
+- Require authentication and authorization for operator views, code previews and resets. A gateway token protects gateway calls only.
+- Verify the target registry enforces the same visibility rules on uploads, metadata, downloads, quarantine and administrator actions.
+- Test concurrent workers, restarts and storage failures. Each demo uses one worker and local storage. Define how to handle lost receipts, deadlines, retries, manual review and audit history.
+
+## Matching source revisions
+
+[Compose](../compose.m2.yaml) fetches these sources for the default demo.
+
+| Project | Branch | Commit |
+| --- | --- | --- |
+| `scintx` gateway | `milestone-2` | [`85295b530595ea0a29cadc881dedf07c87cadb13`](https://github.com/eclipse-scintx/scintx/tree/85295b530595ea0a29cadc881dedf07c87cadb13) |
+| `scintx` reference recordings | `milestone-2` | [`e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c`](https://github.com/eclipse-scintx/scintx/tree/e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c) |
+| `scintx-sdk-java` | `main` | [`25bc31d98a389127d2558e27cd1ae684167f1f24`](https://github.com/eclipse-scintx/scintx-sdk-java/tree/25bc31d98a389127d2558e27cd1ae684167f1f24) |
+| `scintx-sdk-typescript` | `main` | [`8a269cdd78470a596778eb13408bc50078201b3e`](https://github.com/eclipse-scintx/scintx-sdk-typescript/tree/8a269cdd78470a596778eb13408bc50078201b3e) |
+| `scintx-sdk-python` | `main` | [`a71ecdcec1eb59a183b2b15d8abaae038af14206`](https://github.com/eclipse-scintx/scintx-sdk-python/tree/a71ecdcec1eb59a183b2b15d8abaae038af14206) |
+
+The three `0.0.1` SDKs and the default gateway share the same `scintx.openapi.json` SHA-256 of `7148dc526480f114d10d01e1edd6a6c540beff80b2796f1135f50abb9010219a`.
+
+### Use local sources for development
+
+Override only the sources you need. Rebuild after editing files. Restarting a container keeps the installed SDK.
+
+| Variable | Local directory |
+| --- | --- |
+| `SCINTX_GATEWAY_DIR` | Gateway checkout for the default demo |
+| `SCINTX_CORE_DIR` | Eclipse M2 checkout with the reference recordings. Optional for the default demo and required for the [Eclipse stack](OFFICIAL.md). |
+| `SCINTX_JAVA_SDK_DIR`, `SCINTX_NODE_SDK_DIR`, `SCINTX_PYTHON_SDK_DIR` | Corresponding SDK checkout |
+| `SCINTX_FIXTURES_DIR` | Python SDK `tests` directory with `reference/provider_fixtures.py` and `fixtures/m2/provider-exchanges.json` |
+
+To run prebuilt packages, set `SDK_INPUT=package` and point the three SDK directories at folders containing one matching `*-all.jar`, `*.tgz` or `*.whl` respectively. Use source checkouts for the [test images](TESTING.md).
