@@ -1,0 +1,780 @@
+<!doctype html>
+<!-- SPDX-License-Identifier: EPL-2.0 -->
+<html lang="en" data-language="__REGISTRY_LANGUAGE__" data-monitor="__REGISTRY_MONITOR__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <link rel="icon" href="data:,">
+  <title>__REGISTRY_BRAND__ · __REGISTRY_NAME__ package registry</title>
+  <link rel="stylesheet" href="/registry.css">
+</head>
+<body>
+  <svg width="0" height="0" aria-hidden="true" class="symbols" xmlns="http://www.w3.org/2000/svg">
+    <symbol viewBox="0 0 24 24" id="i-package"><path d="m12 2 9 5v10l-9 5-9-5V7zM3 7l9 5 9-5M12 12v10M7.5 4.5l9 5V13"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-admin"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-code"><path d="m7 7-5 5 5 5m10-10 5 5-5 5M14 4l-4 16"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-search"><circle cx="10.5" cy="10.5" r="7.5"/><path d="m16 16 5 5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-copy"><rect x="8" y="8" width="13" height="13" rx="2.5"/><path d="M5 16a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-arrow"><path d="M4 12h16m-6-6 6 6-6 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-check"><path d="m4 12 5 5L20 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-close"><path d="m6 6 12 12M6 18 18 6"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-plus"><path d="M5 12h14M12 5v14"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-box"><path d="m3 7 9-5 9 5-9 5zM3 7v10l9 5V12m9-5v10l-9 5"/></symbol>
+    <symbol viewBox="0 0 24 24" id="i-shield"><path d="M12 2c2 2 5 3 9 4 0 8-3 13-9 16-6-3-9-8-9-16 4-1 7-2 9-4zM8.5 12l2.5 2.5 5-5"/></symbol>
+  </svg>
+  <header><div class="wrap mast">
+    <a class="brand" href="#"><span class="mark"><svg class="icon" aria-hidden="true"><use href="#i-package"/></svg></span><span>__REGISTRY_BRAND__</span></a>
+    <nav class="top-nav" aria-label="Main navigation">
+      <a id="nav-registry" href="#" aria-current="page"><svg class="icon" aria-hidden="true"><use href="#i-box"/></svg>Packages</a>
+      <a id="nav-admin" href="#admin"><svg class="icon" aria-hidden="true"><use href="#i-admin"/></svg>Admin</a>
+      <a id="nav-code" href="#snippets"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg>SDK snippets</a>
+    </nav>
+    <span class="demo-tag">SAMPLE REGISTRY DEMO</span>
+    <fieldset class="theme-switch" id="themes"><legend class="sr">Color theme</legend>
+      <input class="sr" type="radio" id="theme-auto" name="theme" value="auto" checked><label for="theme-auto" title="Use system theme"><span class="sr">System theme</span><svg viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="13" rx="2"/><path d="M12 17v3m-4 1h8"/></svg></label>
+      <input class="sr" type="radio" id="theme-light" name="theme" value="light"><label for="theme-light" title="Light theme"><span class="sr">Light theme</span><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2m0 16v2M2 12h2m16 0h2M5 5l1.5 1.5m11 11L19 19M5 19l1.5-1.5m11-11L19 5"/></svg></label>
+      <input class="sr" type="radio" id="theme-dark" name="theme" value="dark"><label for="theme-dark" title="Dark theme"><span class="sr">Dark theme</span><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20.7 14a8.7 8.7 0 0 1-10.8-11A9 9 0 1 0 20.7 14Z"/></svg></label>
+    </fieldset>
+  </div></header>
+  <main>
+    <div id="packages-view">
+      <div id="return-guide" hidden><div class="wrap">
+        <span>Only published versions appear in this catalog.</span>
+        <a id="return-scan" href="#admin">Return to submission →</a>
+      </div></div>
+      <div id="browse">
+        <div class="hero"><div class="wrap">
+        <svg class="illustration" viewBox="0 0 440 222" aria-hidden="true">
+          <defs>
+            <pattern id="grid" width="80" height="44" patternUnits="userSpaceOnUse"><path d="M0 22 40 0l40 22-40 22Z" fill="none" stroke="currentColor" stroke-opacity=".17"/></pattern>
+            <linearGradient id="top" x2=".8" y2="1"><stop stop-color="#fff"/><stop offset="1" stop-color="currentColor"/></linearGradient>
+            <linearGradient id="side" x2=".25" y2="1"><stop stop-color="currentColor"/><stop offset="1" stop-color="var(--edge)"/></linearGradient>
+            <linearGradient id="shade" x2="1" y2="1"><stop stop-color="var(--edge)"/><stop offset="1" stop-color="#252861"/></linearGradient>
+            <g id="box">
+              <path fill="url(#side)" d="M-51 0 0 28v55l-51-28z"/>
+              <path fill="url(#shade)" d="M51 0 0 28v55l51-28z"/>
+              <path fill="url(#top)" d="M-51 0 0-28 51 0 0 28z"/>
+              <path fill="#fff" opacity=".66" d="m-32-10 13-7L32 10v20l-6-1-7 8V17Z"/>
+              <path fill="none" stroke="#fff" opacity=".56" d="m-51 0 51 28 51-28M0 28v55"/>
+              <path d="m-40 35 13 7m-13-1 8 5" stroke="white" stroke-width="2.8"/>
+            </g>
+          </defs>
+          <path fill="url(#grid)" d="M0 0h440v222H0z"/>
+          <g fill="none" stroke="currentColor">
+            <path d="m-40 176 160-88 120 66 160-88 80 44M40 220l120-66 120 66m-80-66 120-66 120 66" stroke-opacity=".55"/>
+            <path d="M0 22l320 176 120-66M40 0l320 176M360 0 40 176" stroke-dasharray="3 5"/>
+            <path d="m124 152 116-64 116 64-116 64z" fill="currentColor" fill-opacity=".15"/>
+            <path d="m124 144 116-64 116 64-116 64z" fill="#151d43" stroke-width="1.5"/>
+          </g>
+          <g fill="#e5f3ff"><circle cx="120" cy="88" r="3"/><circle cx="400" cy="66" r="3"/><circle cx="320" cy="198" r="3"/><circle cx="40" cy="176" r="3"/></g>
+          <use href="#box" transform="translate(240 62) scale(1.42)"/>
+          <use href="#box" transform="translate(117 117) scale(.58)"/>
+          <use href="#box" transform="translate(358 46) scale(.49)"/>
+          <path stroke="white" stroke-width="2" d="M155 26v14m-7-7h14m216 106v10m-5-5h10M72 66v8m-4-4h8"/>
+        </svg>
+          <div class="intro">
+            <h1>Package registry</h1>
+            <p>Find published packages, browse versions and copy package URLs.</p>
+            <label class="search hero-search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg>
+              <input type="search" id="package-search" aria-label="Search published packages" placeholder="Search by name, version or package URL" autocomplete="off">
+              <kbd>/</kbd>
+            </label>
+          </div>
+        </div></div>
+        <div class="wrap shelf">
+          <section aria-labelledby="public-title">
+            <div class="section-title">
+              <h2 id="public-title">Published packages <span class="count" id="public-count"></span></h2>
+              <select id="sort" aria-label="Sort packages">
+                <option value="1">Name A–Z</option><option value="-1">Name Z–A</option>
+              </select>
+            </div>
+            <p id="packages-status" role="status">Loading packages…</p>
+            <ul class="panel" id="packages-list"></ul>
+          </section>
+          <aside class="info panel">
+            <h2>Registry details</h2>
+            <div class="info-row">SCINTX SDK <strong><span id="language">__REGISTRY_NAME__</span></strong></div>
+            <div class="info-row">Package index <a href="/packages"><svg class="icon" aria-hidden="true"><use href="#i-code"/></svg> JSON</a></div>
+            <hr>
+            <h3><svg class="icon" aria-hidden="true"><use href="#i-shield"/></svg> How publishing works</h3>
+            <p>Submit a sample in Admin to see which packages reach the public catalog and which stay private.</p>
+            <a href="#admin" class="primary">Try the demo <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+          </aside>
+        </div>
+      </div>
+      <section class="wrap page" id="package-detail" hidden aria-label="Package details"></section>
+      <div id="copy-status" role="status"></div>
+    </div>
+    <div id="registry-view" class="wrap page" hidden>
+      <div class="admin-heading">
+        <div><h1>Registry admin</h1><p>Run a scan and follow the publication decision.</p></div>
+        <button class="primary" id="new-submission" type="button"><svg class="icon" aria-hidden="true"><use href="#i-plus"/></svg> New submission</button>
+      </div>
+      <section id="guide" class="panel" aria-labelledby="guide-title">
+        <h2 id="guide-title">Try a submission</h2>
+        <p>Choose an outcome to load a sample. Select <strong>Submit package</strong>, then compare the decision with the public catalog.</p>
+        <div id="scenarios"></div>
+        <p id="guide-status" role="status">Loading examples…</p>
+      </section>
+      <div id="scan-detail" hidden>
+        <a href="#admin" class="back"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg> All submissions</a>
+        <p id="jobError" role="status"></p>
+        <section id="result" class="panel" hidden aria-labelledby="result-title">
+          <div class="section-title"><h2 id="result-title" tabindex="-1">Publication status</h2><span class="action" id="action"></span></div>
+          <p id="artifact"></p>
+          <dl id="policy-summary" hidden>
+            <div><dt>Gateway policy</dt><dd id="policy-verdict"></dd></div>
+            <div><dt>Evidence</dt><dd id="policy-evidence"></dd></div>
+            <div><dt>Visibility</dt><dd id="visibility"></dd></div>
+            <div id="policy-trigger"><dt id="trigger-label"></dt><dd id="trigger-value"></dd></div>
+          </dl>
+          <p id="outcome" role="status"></p>
+          <div class="controls">
+            <a class="primary" id="public-link" href="#" hidden></a>
+            <button type="button" class="secondary" id="next-scenario" hidden>Try next scenario <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+            <span id="decision-code"></span>
+          </div>
+          <div id="providers" hidden>
+            <h3>Provider results</h3><ul id="provider-reports"></ul>
+          </div>
+          <p id="reason"></p>
+          <details>
+            <summary>Provider Report</summary>
+            <div id="report-tools" class="controls" hidden>
+              <button type="button" id="report-expand" class="secondary" aria-controls="snapshot">Expand all</button>
+              <button type="button" id="report-collapse" class="secondary" aria-controls="snapshot">Collapse all</button>
+              <button type="button" id="report-copy" class="secondary">Copy JSON</button>
+              <span id="report-status" role="status"></span>
+            </div>
+            <pre id="snapshot" class="code-block" tabindex="0"></pre>
+          </details>
+          <details><summary>Decision details and identifiers</summary><dl id="fields"></dl></details>
+        </section>
+        <section id="activity" class="panel" aria-labelledby="activity-title">
+          <div class="section-title"><h2 id="activity-title">Submission activity</h2><span id="mode-label" class="mode-label"></span></div>
+          <p id="mode-description"></p>
+          <ol class="trail" id="activity-events" aria-label="Recorded events"></ol>
+          <p id="activity-hint"></p>
+        </section>
+      </div>
+      <section class="panel history" aria-labelledby="catalog-title">
+        <div class="section-title"><h2 id="catalog-title">Submission history <span class="count" id="count" aria-label="Total scans" hidden></span></h2>
+          <label class="search"><svg class="icon" aria-hidden="true"><use href="#i-search"/></svg><input type="search" id="scan-search" aria-label="Search submissions" placeholder="Search submissions" autocomplete="off"></label>
+        </div>
+        <div id="filters" role="group" aria-label="Filter by decision"></div>
+        <p class="empty" id="catalogStatus" role="status">Loading scans…</p><ul id="catalog"></ul>
+        <div class="catalog-footer"><span id="reset-message" role="status"></span><button type="button" id="reset-submissions">Reset submissions</button></div>
+      </section>
+      <dialog id="composer" aria-labelledby="submit-title">
+        <div class="section-title"><h2 id="submit-title">Submit a package</h2>
+          <button type="button" class="icon-button" id="close" aria-label="Close"><svg class="icon" aria-hidden="true"><use href="#i-close"/></svg></button>
+        </div>
+        <p id="expected" hidden role="status"></p>
+        <form id="submit">
+          <fieldset><legend class="sr">Submission method</legend><div class="modes">
+            <input class="sr" type="radio" id="by-url" name="mode" value="purl" checked><label for="by-url">Package URL</label>
+            <input class="sr" type="radio" id="by-digest" name="mode" value="digest"><label for="by-digest">Digest</label>
+            <input class="sr" type="radio" id="by-file" name="mode" value="file"><label for="by-file">File upload</label>
+          </div></fieldset>
+          <div class="control" id="url-control">
+            <label for="purl">Package URL (PURL)</label>
+            <input type="text" id="purl" required autocomplete="off" spellcheck="false" aria-describedby="url-hint">
+            <p class="hint" id="url-hint">Include the package ecosystem, name and version.</p>
+          </div>
+          <div class="control" id="digest-control" hidden>
+            <label for="digest">SHA digest</label>
+            <input type="text" id="digest" disabled placeholder="sha256:…" spellcheck="false" autocomplete="off" aria-describedby="digest-hint">
+            <p class="hint" id="digest-hint">Enter a SHA-256, SHA-384 or SHA-512 digest. These providers require a package URL. Digests are recorded and publication is deferred.</p>
+          </div>
+          <div class="control" id="file-control" hidden>
+            <label for="file">Package file</label><input type="file" id="file" disabled aria-describedby="file-hint">
+            <p class="hint" id="file-hint">Choose a file up to 64 MiB. These providers cannot assess raw files. The registry keeps uploads private.</p>
+          </div>
+          <details id="sample-inputs" hidden><summary>Sample inputs by registry action</summary><ul id="sample-options"></ul></details>
+          <div class="controls"><button class="primary" id="send" type="submit">Submit package <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></button>
+            <button class="secondary" type="button" id="cancel">Cancel</button></div>
+          <p id="feedback" role="status"></p>
+        </form>
+      </dialog>
+    </div>
+    <div id="snippets-view" class="wrap page" hidden>
+      <a class="back" href="#admin" id="back-to-scan">← Back to Admin</a>
+      <div class="guide-heading">
+        <h1>SDK snippets</h1><span class="mode-label" id="snippet-language"></span>
+      </div>
+      <p>Follow the code this registry runs, from client setup to the public catalog.</p>
+      <div class="snippets-layout">
+        <nav class="panel guide-menu" aria-label="SDK walkthrough">
+          <div class="guide-progress">
+            <span id="snippet-progress" aria-live="polite"></span>
+            <progress id="snippet-meter" aria-label="Walkthrough position" max="8" value="1"></progress>
+          </div>
+          <div class="snippet-nav" id="snippet-list"></div>
+        </nav>
+        <section class="panel guide-code" aria-labelledby="snippet-title">
+          <div class="section-title">
+            <h2 id="snippet-title" tabindex="-1"></h2>
+            <div class="step-links">
+              <a class="secondary" id="snippet-previous" href="#snippets"><svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg> Previous</a>
+              <a class="primary" id="snippet-next" href="#snippets"><span id="next-label">Next</span> <svg class="icon" aria-hidden="true"><use href="#i-arrow"/></svg></a>
+            </div>
+          </div>
+          <p id="snippet-help"></p>
+          <nav id="snippet-extras" aria-label="Code for this step"></nav>
+          <div class="source-panel">
+            <div class="source-toolbar">
+              <span id="snippet-source"></span>
+              <span id="snippet-copy-status" role="status"></span>
+              <button id="copy-snippet" type="button" disabled><svg class="icon" aria-hidden="true"><use href="#i-copy"/></svg> Copy code</button>
+            </div>
+            <pre id="snippet-body" class="code-block" tabindex="0" aria-labelledby="snippet-source"></pre>
+          </div>
+          <section id="snippet-options" hidden aria-labelledby="options-title">
+            <h3 id="options-title">Client options</h3>
+            <p>Compare the SDK defaults with the settings in Client setup. The registry controls its own worker schedule.</p>
+            <div id="option-rows"></div>
+          </section>
+        </section>
+      </div>
+    </div>
+  </main>
+  <footer class="wrap"><p id="reference-note">For demonstration purposes, this registry uses recorded OSV and OSS Index responses.</p></footer>
+  <aside id="code-preview" role="tooltip" hidden><strong id="preview-title"></strong><pre id="preview-body" class="code-block"></pre></aside>
+  <script type="module">
+    import { createActivityView, renderProviderReport } from "./activity.mjs";
+    import { createCatalog } from "./catalog.mjs";
+    const el = id => document.getElementById(id);
+    const activity = createActivityView();
+    const catalog = createCatalog(request);
+    function artifactLabel(item) {
+      const digest = item.digest || item.snapshot?.artifact?.digest;
+      return item.purl || item.filename || (digest && digest.algorithm + ":" + digest.value) ||
+        item.snapshot?.artifact?.contentMeta?.filename || item.submissionId || "";
+    }
+    let theme = "auto";
+    try { const saved = localStorage.getItem("theme"); if (["light","dark"].includes(saved)) theme = saved; } catch {}
+    el("theme-" + theme).checked = true;
+    document.documentElement.dataset.theme = theme;
+    el("themes").addEventListener("change", event => {
+      document.documentElement.dataset.theme = event.target.value;
+      try { localStorage.setItem("theme", event.target.value); } catch {}
+    });
+    async function request(path, options) {
+      const response = await fetch(path, options);
+      if (!response.ok) {
+        const body = await response.json().catch(() => ({}));
+        const error = new Error(body.error || body.reason || "Registry returned HTTP " + response.status);
+        error.status = response.status;
+        throw error;
+      }
+      return response.json();
+    }
+    const labels = {allow:"Published", deny:"Denied", review:"In review", defer:"Deferred",
+      pending:"Pending", awaiting_submission:"Submitting", ambiguous:"Receipt unavailable", error:"Submission error"};
+    const inputNames = {purl:"Package URL", content:"File upload", digest:"Digest"};
+    function setBadge(element, item) {
+      const state = item.action || item.status;
+      element.className = "action";
+      element.dataset.action = state;
+      element.textContent = labels[state] || state;
+    }
+    let scanRows = [];
+    let examples = new Map();
+    let catalogRequest = 0;
+    let catalogTimer;
+    let focusResultFor;
+    let filter = "all";
+    const filters = {all:"All", allow:"Published", review:"In review", deny:"Denied", defer:"Deferred"};
+    for (const [key, label] of Object.entries(filters)) {
+      const button = document.createElement("button");
+      button.dataset.filter = key;
+      button.textContent = label;
+      button.addEventListener("click", () => { filter = key; renderCatalog(); });
+      el("filters").append(button);
+    }
+    el("scan-search").addEventListener("input", renderCatalog);
+    function renderCatalog() {
+      const query = el("scan-search").value.trim().toLowerCase();
+      for (const button of el("filters").children) {
+        const key = button.dataset.filter;
+        const total = scanRows.filter(row => key === "all" || row.action === key).length;
+        button.setAttribute("aria-pressed", key === filter);
+        button.textContent = filters[key] + "  " + total;
+      }
+      const items = scanRows.filter(item => {
+        const values = [item.jobId, item.submissionId, item.label, artifactLabel(item), examples.get(item.jobId)?.label];
+        return (filter === "all" || item.action === filter) && values.join(" ").toLowerCase().includes(query);
+      }).map(item => {
+        const li = document.createElement("li");
+        const link = document.createElement("a");
+        const badge = document.createElement("span");
+        const meta = document.createElement("small");
+        link.href = "#" + encodeURIComponent(item.jobId);
+        link.textContent = item.label || artifactLabel(item) || item.jobId;
+        link.title = link.textContent;
+        if (location.hash === link.hash) link.setAttribute("aria-current", "page");
+        link.addEventListener("click", event => {
+          if (event.button !== 0 || event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+          if (location.hash === link.hash && !el("result").hidden) el("result-title").focus();
+          else focusResultFor = item.jobId;
+        });
+        setBadge(badge, item);
+        meta.textContent = [inputNames[item.inputKind], item.gatewayStatus, examples.get(item.jobId)?.label].filter(Boolean).join(" · ");
+        const time = document.createElement("time");
+        const at = new Date(item.createdAt);
+        if (Number.isFinite(at.getTime())) {
+          time.dateTime = item.createdAt;
+          time.textContent = at.toLocaleString(undefined, {month:"short", day:"numeric", hour:"numeric", minute:"2-digit"});
+          time.title = at.toLocaleString();
+        }
+        li.append(link, badge, meta, time);
+        return li;
+      });
+      const list = el("catalog");
+      const focused = document.activeElement;
+      const focusedLink = focused && list.contains(focused) ? focused.href : null;
+      list.replaceChildren(...items);
+      if (focusedLink) items.map(item => item.firstElementChild).find(link => link.href === focusedLink)?.focus({preventScroll:true});
+      el("count").textContent = String(scanRows.length);
+      el("count").hidden = false;
+      el("catalogStatus").textContent = items.length ? "" : scanRows.length ? "No matching submissions. Try another filter or search." : "No scans yet.";
+      el("catalogStatus").hidden = items.length > 0;
+    }
+    async function loadCatalog() {
+      if (el("registry-view").hidden) return;
+      const sequence = ++catalogRequest;
+      clearTimeout(catalogTimer);
+      try {
+        const {scans} = await request("/api/scans");
+        if (sequence !== catalogRequest) return;
+        scanRows = scans;
+        renderCatalog();
+        if (scans.some(row => ["pending", "awaiting_submission"].includes(row.status))) {
+          catalogTimer = setTimeout(loadCatalog, 2000);
+        }
+      } catch (error) {
+        if (sequence !== catalogRequest) return;
+        el("catalogStatus").hidden = false;
+        el("catalogStatus").textContent = error.message;
+      }
+    }
+    async function loadExamples() {
+      const data = await request("/api/examples").catch(() => null);
+      if (!data?.examples?.length) return;
+      examples = new Map(data.examples.map(example => [example.jobId, example]));
+      if (scanRows.length) renderCatalog();
+    }
+    el("reset-submissions").addEventListener("click", async () => {
+      if (!window.confirm("Remove all manual submissions from this registry? Starter examples and gateway records will stay.")) return;
+      el("reset-submissions").disabled = true;
+      try {
+        const {removed} = await request("/api/reset-submissions", {
+          method:"POST", headers:{"Content-Type":"application/json"}, body:JSON.stringify({confirm:true})
+        });
+        filter = "all";
+        el("scan-search").value = "";
+        await loadCatalog();
+        const selected = location.hash.slice(1);
+        if (!el("registry-view").hidden && selected && selected !== "admin" && !scanRows.some(row => row.jobId === selected)) {
+          location.hash = "admin";
+        }
+        el("reset-message").textContent = removed === 1 ? "1 manual submission removed." : removed + " manual submissions removed.";
+      } catch (error) {
+        el("reset-message").textContent = error.message;
+      } finally { el("reset-submissions").disabled = false; }
+    });
+    const providerNames = new Map([["osv", "OSV"], ["ossindex", "OSS Index"]]);
+    const severities = ["info", "low", "medium", "high", "critical"];
+    function providerSummary(report) {
+      const outcomes = new Map();
+      let findings = 0;
+      let highest;
+      let issue;
+      for (const capability of Object.values(report.capabilities || {})) {
+        for (const check of Object.values(capability.checks || {})) {
+          outcomes.set(check.status, (outcomes.get(check.status) || 0) + 1);
+          if (check.status === "evaluated") {
+            findings += check.findings.length;
+            for (const finding of check.findings) {
+              if (!highest || severities.indexOf(finding.severity) > severities.indexOf(highest.severity))
+                highest = finding;
+            }
+          } else issue ||= check.error?.message || check.error?.code;
+        }
+      }
+      const parts = Array.from(outcomes, ([status, n]) => n + (n === 1 ? " check " : " checks ") + status);
+      if (outcomes.has("evaluated")) parts.push(findings + (findings === 1 ? " finding" : " findings"));
+      if (issue) parts.push(issue);
+      return {counts: parts.join(" · ") || "No checks reported", highest};
+    }
+    let expandReport;
+    el("report-expand").addEventListener("click", () => expandReport(true));
+    el("report-collapse").addEventListener("click", () => expandReport(false));
+    el("report-copy").addEventListener("click", async () => {
+      const current = expandReport;
+      let message;
+      try {
+        await navigator.clipboard.writeText(el("snapshot").textContent);
+        message = "Full report copied.";
+      } catch {
+        message = "Clipboard unavailable. Expand all and select the JSON to copy it.";
+      }
+      if (current === expandReport) el("report-status").textContent = message;
+    });
+    function showProviders(job) {
+      const list = el("provider-reports");
+      list.replaceChildren();
+      el("providers").hidden = job.status !== "terminal";
+      if (job.status !== "terminal") return;
+      for (const report of job.snapshot?.reports || []) {
+        const item = document.createElement("li");
+        const name = document.createElement("strong");
+        const summary = document.createElement("span");
+        name.textContent = providerNames.get(report.provider) || report.provider;
+        const {counts, highest} = providerSummary(report);
+        summary.textContent = counts;
+        if (highest) {
+          const finding = document.createElement("span");
+          finding.className = "finding";
+          const severity = document.createElement("strong");
+          severity.dataset.severity = highest.severity;
+          severity.textContent = highest.severity;
+          finding.append(severity, highest.id);
+          summary.append(finding);
+        }
+        item.append(name, summary);
+        list.append(item);
+      }
+      if (!list.childElementCount) {
+        const item = document.createElement("li");
+        item.textContent = "No provider reports returned.";
+        list.append(item);
+      }
+    }
+    function showPolicy(job) {
+      const report = job.policyReport;
+      el("policy-summary").hidden = !report || job.status !== "terminal";
+      if (el("policy-summary").hidden) return;
+      el("policy-verdict").textContent = report.policyVerdict;
+      el("policy-evidence").textContent = report.evidenceStatus;
+      el("visibility").textContent = job.visible ? "Public" : "Private";
+      const rule = job.rule;
+      el("policy-trigger").hidden = !rule;
+      if (rule) {
+        el("trigger-label").textContent = report.annotations?.some(item => item.id === rule) ? "Annotation" :
+          report.violations?.some(item => item.id === rule) ? "Violation" : "Unresolved rule";
+        el("trigger-value").textContent = rule;
+      }
+    }
+    function show(job) {
+      activity.show(job);
+      showPolicy(job);
+      explain(job);
+      setBadge(el("action"), job);
+      el("artifact").textContent = artifactLabel(job);
+      el("reason").textContent = job.reason || "";
+      const fields = [["Registry action", job.action], ["Visibility", job.visible ? "Public" : "Private"],
+        ["Job ID", job.id], ["Submission ID", job.submissionId], ["Gateway status", job.snapshot?.status],
+        ["Release file ID", job.releaseFile?.id], ["Python project", job.releaseFile?.project],
+        ["Release version", job.releaseFile?.version], ["File SHA-256", job.releaseFile?.sha256Digest],
+
+        ["Gateway policy", job.gatewayPolicyVerdict && `${job.gatewayPolicyVerdict}, ${job.gatewayEvidenceStatus} evidence`],
+        ["Registry rule", job.policyReport ? job.rule : null],
+        ["Policy violations", job.policyReport?.violations?.length ? job.policyReport.violations.map(v => v.id).join(", ") : null],
+        ["Policy annotations", job.policyReport?.annotations?.length ? job.policyReport.annotations.map(v => v.id).join(", ") : null],
+        ["Unresolved rules", job.policyReport?.unresolvedRules?.length ? job.policyReport.unresolvedRules.join(", ") : null],
+        ["Scanner status", job.scannerStatus], ["Registry scan status", job.scanStatus],
+        ["Scanner result", job.scannerResult?.summary]];
+      el("fields").replaceChildren();
+      for (const [label, value] of fields) {
+        if (value == null) continue;
+        const key = document.createElement("dt");
+        const description = document.createElement("dd");
+        key.textContent = label; description.textContent = value;
+        el("fields").append(key, description);
+      }
+      expandReport = renderProviderReport(el("snapshot"), job.snapshot);
+      el("report-tools").hidden = !expandReport;
+      el("report-status").textContent = "";
+      showProviders(job);
+      el("result").hidden = false;
+      if (focusResultFor === job.id) {
+        focusResultFor = null;
+        el("result-title").focus({preventScroll:true});
+      }
+    }
+    let timer;
+    async function refresh(id, failures = 0) {
+      if (!id || id !== location.hash.slice(1)) return;
+      try {
+        const job = await request("/jobs/" + encodeURIComponent(id));
+        if (id !== location.hash.slice(1)) return;
+        show(job);
+        el("jobError").textContent = "";
+        if (["pending", "awaiting_submission"].includes(job.status)) timer = setTimeout(() => refresh(id), 750);
+        else await loadCatalog();
+      } catch (error) {
+        if (id !== location.hash.slice(1)) return;
+        const transient = error instanceof TypeError || [408, 429, 500, 502, 503, 504].includes(error.status);
+        if (transient && failures < 3) {
+          el("jobError").textContent = "Status temporarily unavailable. Retrying…";
+          timer = setTimeout(() => refresh(id, failures + 1), 1000 * 2 ** failures);
+        } else {
+          el("jobError").textContent = error.message;
+        }
+      }
+    }
+    function loadJob() {
+      clearTimeout(timer);
+      clearTimeout(catalogTimer);
+      ++catalogRequest;
+      if (el("composer").open) el("composer").close();
+      el("result").hidden = true;
+      el("jobError").textContent = "";
+      const jobId = activity.route(location.hash);
+      catalog.load();
+      window.scrollTo(0, 0);
+      if (location.hash.startsWith("#snippets/")) {
+        el("snippet-title").focus({preventScroll:true});
+        if (matchMedia("(max-width: 62rem)").matches) el("snippet-title").scrollIntoView();
+      }
+      if (el("registry-view").hidden) return;
+      el("scan-detail").hidden = !jobId;
+      el("guide").hidden = Boolean(jobId);
+      el("return-guide").hidden = true;
+      if (jobId) {
+        el("jobError").textContent = "Loading submission…";
+        for (const details of el("result").querySelectorAll("details")) details.open = false;
+        refresh(jobId);
+      }
+      loadCatalog();
+      if (!examples.size) loadExamples();
+    }
+    el("public-link").addEventListener("click", event => {
+      if (event.ctrlKey || event.metaKey || event.shiftKey || event.altKey) return;
+      el("package-search").value = "";
+      el("return-scan").href = location.hash;
+      el("return-guide").hidden = false;
+    });
+    let sampleInputs = [];
+    let referenceMode;
+    const scenarios = [
+      ["allow", "Publish", "See a release reach the catalog."],
+      ["review", "Review", "Hold a release for a closer look."],
+      ["deny", "Deny", "Block a critical finding."],
+      ["defer", "Defer", "Try a digest without a package URL."],
+    ];
+    let nextScenario;
+    let guidedJob;
+    let activeSample;
+    function openForm(action) {
+      const sample = action && sampleInputs.find(item => item.action === action);
+      if (el("send").disabled) return;
+      el("submit").reset();
+      const digest = action === "defer";
+      el(digest ? "by-digest" : "by-url").checked = true;
+      setMode();
+      el("sample-inputs").open = !sample && referenceMode === "official";
+      if (sample) {
+        activeSample = sample;
+        if (digest) el("digest").value = "sha256:" + (sample.digest?.value || sample.sha256);
+        else el("purl").value = sample.purl;
+        const position = scenarios.findIndex(([key]) => key === action) + 1;
+        const why = {
+          allow:referenceMode === "official" ? "This version has no matching recording, so both providers return empty results." :
+            "The recorded checks return no findings.",
+          review:"A high-severity finding sends this version to review even though it passes gateway policy.",
+          deny:"A critical finding violates gateway policy and blocks publication.",
+          defer:"A digest alone gives the providers too little information to assess this release."
+        };
+        el("expected").textContent = "Example " + position + " of 4 · " + labels[action] + " expected. " + why[action] +
+          " Select Submit package to see what happens.";
+        el("expected").hidden = false;
+      }
+      el("composer").showModal();
+      el(sample ? "send" : "purl").focus();
+    }
+    function clearExpectation() {
+      activeSample = null;
+      el("expected").hidden = true;
+    }
+    el("submit").addEventListener("input", clearExpectation);
+    el("new-submission").addEventListener("click", () => openForm());
+    el("next-scenario").addEventListener("click", () => openForm(nextScenario));
+    for (const id of ["close","cancel"]) el(id).addEventListener("click", () => el("composer").close());
+    function showGuide() {
+      const cards = scenarios.map(([action, title, copy], index) => {
+        const button = document.createElement("button");
+        button.dataset.scenario = action;
+        button.disabled = !sampleInputs.some(item => item.action === action);
+        const number = document.createElement("span");
+        number.textContent = index + 1;
+        const name = document.createElement("strong");
+        name.textContent = title;
+        const description = document.createElement("small");
+        description.textContent = copy;
+        const prompt = document.createElement("span");
+        prompt.textContent = "Try " + title + " →";
+        button.append(number, name, description, prompt);
+        button.addEventListener("click", () => openForm(action));
+        return button;
+      });
+      el("scenarios").replaceChildren(...cards);
+      el("guide-status").textContent = "";
+      if (nextScenario) el("next-scenario").hidden = !sampleInputs.some(s => s.action === nextScenario);
+    }
+    function explain(job) {
+      const pending = ["pending", "awaiting_submission"].includes(job.status);
+      const text = {
+        allow:"The registry listed this release in the public catalog.",
+        review:"The gateway policy passed. The registry held this release for review because of the annotation.",
+        deny:"The registry blocked this release because it violated policy.",
+        defer:"The registry needs more evidence before it can publish this release."
+      };
+      const guided = guidedJob?.id === job.id ? guidedJob.action : "";
+      const prefix = guided && job.action ? (guided === job.action ? "As expected. " : "We expected " + labels[guided] + ". ") : "";
+      el("outcome").textContent = prefix + (pending ? "Waiting for the gateway. This view updates automatically." :
+        text[job.action] || "Check the submission activity before trying again.");
+      el("public-link").hidden = !job.action;
+      el("public-link").href = job.visible ? "#package/" + encodeURIComponent(job.id) : "#";
+      el("public-link").textContent = job.visible ? "View public package" : "Check public catalog";
+      const index = scenarios.findIndex(([key]) => key === (guided || job.action));
+      nextScenario = index < 0 || !job.action ? null : scenarios[(index + 1) % scenarios.length][0];
+      el("next-scenario").hidden = !sampleInputs.some(s => s.action === nextScenario);
+      el("next-scenario").firstChild.textContent = index === scenarios.length - 1 ? "Start again " : "Try next scenario ";
+    }
+    function showSampleInputs() {
+      const file = el("by-file").checked;
+      const digest = el("by-digest").checked;
+      const choices = sampleInputs.filter(sample => {
+        if (file) return sample.file;
+        return digest ? sample.digest || sample.sha256 : sample.purl;
+      });
+      const rows = choices.map(sample => {
+        const row = document.createElement("li");
+        const choice = document.createElement(file ? "a" : "button");
+        const badge = document.createElement("span");
+        choice.className = "sample-link";
+        if (file) {
+          choice.href = "/samples/" + encodeURIComponent(sample.file);
+          choice.download = sample.file;
+          choice.textContent = "Download " + sample.file;
+        } else {
+          choice.type = "button";
+          choice.textContent = digest ? sample.label || sample.file + " · SHA-256" : sample.purl;
+          choice.addEventListener("click", () => {
+            clearExpectation();
+            const input = el(digest ? "digest" : "purl");
+            input.value = digest ? "sha256:" + (sample.digest?.value || sample.sha256) : sample.purl;
+            input.focus();
+          });
+        }
+        setBadge(badge, file || digest ? {action: "defer"} : sample);
+        row.append(choice, badge);
+        return row;
+      });
+      el("sample-options").replaceChildren(...rows);
+      el("sample-inputs").hidden = rows.length === 0;
+    }
+    async function loadSampleInputs() {
+      const data = await request("/samples/outcomes.json").catch(() => null);
+      if (Array.isArray(data?.samples)) {
+        sampleInputs = data.samples;
+        referenceMode = data.referenceMode || "demo";
+        if (referenceMode === "official") {
+          el("reference-note").textContent = "Eclipse M2 demo · For demonstration purposes, this registry replays recorded OSV and OSS Index responses. Unmatched package URLs return no findings.";
+          el("url-hint").textContent = "The Eclipse demo accepts three sample package URLs. Choose Digest to see why the registry defers publication.";
+          el("sample-inputs").open = true;
+        }
+        el("purl").placeholder = sampleInputs.find(sample => sample.purl)?.purl || "";
+        showSampleInputs();
+        showGuide();
+      } else {
+        el("guide-status").textContent = "Examples are unavailable. Reload the page to retry.";
+      }
+    }
+    function setMode() {
+      clearExpectation();
+      for (const [radio, control, input] of [["by-url","url-control","purl"], ["by-digest","digest-control","digest"], ["by-file","file-control","file"]]) {
+        const active = el(radio).checked;
+        el(control).hidden = !active;
+        el(input).disabled = !active; el(input).required = active;
+      }
+      el("feedback").textContent = "";
+      showSampleInputs();
+    }
+    el("by-url").addEventListener("change", setMode);
+    el("by-digest").addEventListener("change", setMode);
+    el("by-file").addEventListener("change", setMode);
+    el("submit").addEventListener("submit", async event => {
+      event.preventDefault();
+      const fileMode = el("by-file").checked;
+      let options;
+      if (fileMode) {
+        const file = el("file").files[0];
+        if (!file || !file.size || file.size > 64 * 1024 * 1024) {
+          el("feedback").textContent = "Choose a nonempty file of 64 MiB or less.";
+          return;
+        }
+        const body = new FormData();
+        body.append("content", file, file.name);
+        options = {method: "POST", body};
+      } else {
+        let artifact;
+        if (el("by-digest").checked) {
+          const match = /^(?:(sha256|sha384|sha512):)?([a-f0-9]+)$/i.exec(el("digest").value.trim());
+          const algorithm = match && ({64:"sha256",96:"sha384",128:"sha512"})[match[2].length];
+          if (!algorithm || (match[1] && match[1].toLowerCase() !== algorithm)) {
+            el("feedback").textContent = "Enter 64, 96 or 128 hex digits. If you include an algorithm prefix, it must match the length.";
+            el("digest").focus(); return;
+          }
+          artifact = {digest: {algorithm, value: match[2].toLowerCase()}};
+        } else {
+          const purl = el("purl").value.trim();
+          if (!purl) { el("purl").focus(); return; }
+          if (!referenceMode) {
+            el("feedback").textContent = "Sample inputs are unavailable. Reload the page before submitting a package URL.";
+            return;
+          }
+          if (referenceMode === "official" && !sampleInputs.some(sample => sample.purl === purl)) {
+            el("feedback").textContent = "Choose a sample package URL. The M2 replay can miss findings for unlisted packages.";
+            el("sample-inputs").open = true;
+            el("purl").focus();
+            return;
+          }
+          artifact = {purl};
+        }
+        options = {method: "POST", headers: {"Content-Type":"application/json"}, body: JSON.stringify(artifact)};
+      }
+      const expected = activeSample?.action;
+      el("send").disabled = true;
+      el("new-submission").disabled = true;
+      el("close").disabled = el("cancel").disabled = true;
+      el("feedback").textContent = fileMode ? "Uploading package…" : "Submitting package…";
+      try {
+        const job = await request("/jobs", options);
+        filter = "all";
+        el("scan-search").value = "";
+        guidedJob = {id:job.id, action:expected};
+        el("composer").close();
+        focusResultFor = job.id;
+        location.hash = job.id;
+        el("feedback").textContent = "";
+      } catch (error) {
+        el("feedback").textContent = error.message;
+      } finally {
+        el("send").disabled = el("new-submission").disabled = false;
+        el("close").disabled = el("cancel").disabled = false;
+      }
+    });
+    window.addEventListener("hashchange", loadJob);
+    el("composer").addEventListener("cancel", event => { if (el("send").disabled) event.preventDefault(); });
+    window.addEventListener("focus", () => {
+      if (!el("registry-view").hidden) loadCatalog();
+      if (!el("packages-view").hidden) catalog.load();
+    });
+    setMode(); loadJob(); loadSampleInputs();
+  </script>
+</body>
+</html>
