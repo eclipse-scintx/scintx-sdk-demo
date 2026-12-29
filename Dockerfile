@@ -23,7 +23,7 @@ FROM java-${SDK_INPUT} AS java-sdk
 FROM java-tools AS java
 WORKDIR /app
 COPY --from=java-sdk /sdk.jar /sdk-symbols.json ./
-COPY backends/java/m2/Registry.java backends/java/m2/GatewayReview.java backends/java/m2/DecisionMapping.java backends/java/m2/PolicyFile.java ./
+COPY backends/java/m2/Registry.java backends/java/m2/GatewayReview.java backends/java/m2/GatewayTrace.java backends/java/m2/DecisionMapping.java backends/java/m2/PolicyFile.java ./
 RUN javac -encoding UTF-8 -cp sdk.jar *.java && mkdir /data && chown 10001 /data
 COPY samples/outcomes.json samples/scintx-demo-*.tgz ./samples/
 COPY ui/openjavaesque/ ./

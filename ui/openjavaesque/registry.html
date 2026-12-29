@@ -11,7 +11,7 @@
   <link rel="stylesheet" href="/workbench.css">
   <script type="module" src="/workbench.mjs"></script>
 </head>
-<body data-walkthrough data-layout="spaced">
+<body data-walkthrough data-layout="spaced" data-replay="stages">
   <header>
     <div class="shell bar">
       <a href="#workbench" class="brand">
@@ -30,13 +30,24 @@
   </header>
   <main class="shell" data-demo="simple"><p role="status">Opening the registry…</p></main>
   <footer class="shell">
-    <span class="signature">SAMPLE REGISTRY DEMO</span>
-    <span>Recorded OSV and OSS Index responses</span>
+    <button class="quiet signature" id="about" aria-haspopup="dialog">About this demo</button>
+    <span>Local replay · recorded and synthetic provider responses</span>
     <div class="inline">
       <button id="gateway" class="quiet">Checking gateway…</button>
       <button id="theme" class="square" aria-label="Toggle dark mode"></button>
     </div>
   </footer>
+  <template id="limitations">
+    <div class="demo-notes">
+      <h3>What runs here</h3>
+      <p>OpenJavaesque uses the Java SDK and a running SCINTX gateway. The gateway evaluates policy using recorded OSV and OSS Index responses and synthetic examples. No live advisory lookup takes place.</p>
+      <p>Short animations illustrate how each submission method works. Activity shows the actual event times.</p>
+      <h3>Where releases go</h3>
+      <p>Publish lists a release in this local sample catalog only. Deny and Review keep it out. There is no approval queue, appeal process or automatic rescan.</p>
+      <h3>Who can see submissions</h3>
+      <p>Anyone who can reach this demo can inspect jobs and reset manual submissions. Private means absent from the catalog. Use disposable files and public package identifiers.</p>
+    </div>
+  </template>
   <template id="start">
     <section class="start">
       <svg class="parcel" aria-hidden="true" viewBox="0 0 168 128" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
@@ -57,6 +68,9 @@
       <div class="launch">
         <button id="sample" aria-haspopup="dialog" aria-label="Select sample package"></button>
         <button id="quick" class="btn primary">Run check</button>
+      </div>
+      <div id="strategy-picker">
+        <p id="strategy-note" aria-live="polite"></p>
       </div>
       <div class="alternatives">
         <button class="quiet" id="new">Custom input</button>
@@ -79,7 +93,7 @@
       </fieldset>
       <div data-mode="purl">
         <label for="purl">Package URL (PURL)</label>
-        <input type="text" id="purl" required spellcheck="false" autocomplete="off">
+        <input type="text" id="purl" required spellcheck="false" autocomplete="off" aria-describedby="purl-help">
         <p class="muted" id="purl-help"></p>
       </div>
       <div data-mode="digest" hidden>
@@ -90,12 +104,12 @@
       <div data-mode="file" hidden>
         <label for="file">Package file</label>
         <input type="file" id="file" name="content" required disabled>
-        <p class="muted">Try the SDK upload with a disposable file up to 64 MiB. OSV and OSS Index require a versioned package URL and won’t scan the file.</p>
+        <p class="muted">Try the SDK upload with a disposable file up to 64 MiB. The gateway computes its SHA-256. Neither provider scans files, so the registry saves the request for review.</p>
       </div>
       <p id="input-error" role="alert"></p>
       <div class="actions">
-        <button type="button" class="btn" id="check-input">Run check</button>
-        <button class="btn primary" id="publish">Submit for publication</button>
+        <button type="submit" class="btn" id="check-input">Run check</button>
+        <button type="button" class="btn primary" id="publish">Submit for publication</button>
       </div>
     </form>
   </template>

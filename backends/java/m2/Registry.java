@@ -9,13 +9,16 @@ import org.eclipse.scintx.sdk.Artifact.ArtifactInput;
 import org.eclipse.scintx.sdk.Artifact.ContentArtifact;
 import org.eclipse.scintx.sdk.Artifact.DigestArtifact;
 import org.eclipse.scintx.sdk.Artifact.PurlArtifact;
+import org.eclipse.scintx.sdk.Assessments.Assessment;
 import org.eclipse.scintx.sdk.Config;
 import org.eclipse.scintx.sdk.HttpStatusException;
 import org.eclipse.scintx.sdk.Policy.PolicyReport;
 import org.eclipse.scintx.sdk.PollTimeoutException;
 import org.eclipse.scintx.sdk.ProtocolException;
+import org.eclipse.scintx.sdk.RequestTimeoutException;
 import org.eclipse.scintx.sdk.ScintxClient;
 import org.eclipse.scintx.sdk.Submission;
+import org.eclipse.scintx.sdk.WaitOptions;
 import java.io.*;
 import java.net.*;
 import java.nio.channels.Channels;
@@ -25,7 +28,6 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.regex.Pattern;
 
 /**
@@ -319,7 +321,7 @@ public final class Registry {
 
   /** Save the gateway's result first, then this registry's decision about it. */
   private void complete(ObjectNode next, Submission snapshot, PolicyReport report) {
-    recordGateway(next, snapshot, report);
+    recordGateway(next, new Assessment(snapshot, report));
     // snippet:start verify
     var result = DecisionMapping.decide(report);
     // Publish only the package that SCINTX checked.
@@ -341,12 +343,14 @@ public final class Registry {
     event(next, "decision", result.decision().action);
   }
 
-  private void recordGateway(ObjectNode target, Submission snapshot, PolicyReport report) {
+  private void recordGateway(ObjectNode target, Assessment result) {
+    var snapshot = result.submission();
+    var report = result.policyReport();
     target.put("gatewayStatus", snapshot.statusText())
         .put("gatewayPolicyVerdict", report.wire().path("policyVerdict").asText())
         .put("gatewayEvidenceStatus", report.wire().path("evidenceStatus").asText());
     target.set("snapshot", snapshot.wire());
-    target.set("summary", GatewayReview.summary(snapshot, report));
+    target.set("summary", GatewayReview.summary(result));
     target.set("evidence", GatewayReview.evidence(snapshot));
     target.set("policyReport", report.wire());
     target.set("policyRules", policy == null
@@ -625,34 +629,76 @@ public final class Registry {
       throw new RequestError(400, "Choose a deadline from 1 to " + LONGEST_CHECK.toMillis() + " ms");
     var deadline = limit == null ? DEFAULT_CHECK : Duration.ofMillis(limit.longValue());
     boolean resuming = input.has("submissionId");
+    var requested = input.remove("strategy");
+    String strategy = requested == null ? (resuming ? "resume" : "evaluate") : requested.asText();
+    if (resuming != (strategy.equals("resume") || strategy.equals("poll_once")))
+      throw new RequestError(400, "Choose a strategy for this input");
     String id = input.path("submissionId").textValue();
     if (resuming && (input.size() != 1 || id == null || !id.matches("submission-[0-9a-f]{32}")))
       throw new RequestError(400, "Expected one submission ID to resume");
     var artifact = resuming ? null : artifact(input);
     if (!checks.tryAcquire()) throw new RequestError(429, "Two checks are already running");
-    var page = JSON.createObjectNode();
-    try {
-      // snippet:start quick_check
-      var finishedAt = new AtomicReference<Instant>();
-      var done = resuming
-          ? gateway.resume(id, deadline)
-          : gateway.evaluate(artifact, deadline, assessment -> finishedAt.set(Instant.now()));
-      // snippet:end quick_check
-      page.put("completed", true).put("submissionId", done.submission().id());
-      if (finishedAt.get() != null) page.put("callbackAt", finishedAt.get().toString());
-      recordGateway(page, done.submission(), done.policy());
+    var page = JSON.createObjectNode().put("strategy", strategy);
+    var activity = new GatewayTrace.Activity(strategy);
+    try (activity) {
+      var wait = new WaitOptions(deadline, GatewayReview.POLL);
+      GatewayReview.Check done;
+      switch (strategy) {
+        case "evaluate_sync" -> done = limit == null
+            ? gateway.evaluateSync(artifact) : gateway.evaluate(artifact, deadline, null);
+        case "evaluate" -> {
+          // snippet:start quick_check
+          done = gateway.evaluate(artifact, deadline,
+              assessment -> page.put("callbackAt", activity.callback()));
+          // snippet:end quick_check
+        }
+        case "background" -> done = gateway.backgroundCheck(artifact, wait);
+        case "run_scan" -> done = gateway.runScan(artifact, wait);
+        case "handle_wait" ->
+            done = gateway.handleWait(artifact, wait, scan -> page.put("callbackAt", activity.callback()));
+        case "resume" -> done = gateway.resume(id, deadline);
+        case "poll_once" -> {
+          var read = gateway.pollOnce(id, scan -> page.put("callbackAt", activity.callback()));
+          if (read.policy() == null) {
+            page.put("completed", false).put("pending", true)
+                .put("submissionId", id).put("gatewayStatus", read.snapshot().statusText())
+                .put("reason", "The scan is not terminal. Check again or resume by ID.");
+            json(ex, 202, activity.finish(page, "pending"));
+            return;
+          }
+          done = gateway.withProviders(new Assessment(read.snapshot(), read.policy()));
+        }
+        default -> throw new RequestError(400, "Unknown check strategy");
+      }
+      var result = done.result();
+      page.put("completed", true).put("submissionId", result.submission().id());
+      recordGateway(page, result);
       var providers = page.putArray("providers");
       done.aggregate().providers().forEach(providers::add);
-      page.set("decision", decision(DecisionMapping.decide(done.policy())));
-      json(ex, 200, page);
-    } catch (PollTimeoutException late) {
-      json(ex, 202, timedOut(late));
-    } catch (HttpStatusException rejected) {
-      throw new RequestError(rejected.status == 422 || rejected.status == 404 ? rejected.status : 502,
-          "Gateway rejected the request (HTTP " + rejected.status + ")");
+      page.set("decision", decision(DecisionMapping.decide(result.policyReport())));
+      json(ex, 200, activity.finish(page, "decision"));
+    }
+    // snippet:start timeout_catches
+    catch (PollTimeoutException waitTimeout) {
+      page.setAll(timedOut("poll", waitTimeout.submissionId, waitTimeout.submission));
+      json(ex, 202, activity.finish(page, "timeout"));
+    } catch (RequestTimeoutException requestTimeout) {
+      page.setAll(timedOut("request", requestTimeout.submissionId, requestTimeout.submission));
+      json(ex, 202, activity.finish(page, "timeout"));
+    }
+    // snippet:end timeout_catches
+    // snippet:start submission_errors
+    catch (HttpStatusException rejected) {
+      int status = rejected.status == 422 || rejected.status == 404 ? rejected.status : 502;
+      String reason = "Gateway rejected the request (HTTP " + rejected.status + ")";
+      var error = JSON.createObjectNode().put(status == 422 ? "error" : "reason", reason);
+      json(ex, status, error.put("kind", rejected.status < 500 ? "rejected" : "unavailable"));
     } catch (AmbiguousSubmissionException lost) {
-      throw new RequestError(502, "Gateway receipt unavailable; submission will not be repeated");
-    } catch (GatewayReview.ReportConflictException conflict) {
+      json(ex, 502, message("Gateway receipt unavailable. Submission will not be repeated.")
+          .put("kind", "ambiguous"));
+    }
+    // snippet:end submission_errors
+    catch (GatewayReview.ReportConflictException conflict) {
       throw new RequestError(502, conflict.getMessage());
     } catch (org.eclipse.scintx.sdk.GatewayException unavailable) {
       throw new RequestError(502, "Gateway unavailable or returned invalid evidence");
@@ -665,15 +711,16 @@ public final class Registry {
   }
 
   // snippet:start timeout
-  /** A polling deadline gives us a recovery path, never a publication decision. */
-  private static ObjectNode timedOut(PollTimeoutException late) throws RequestError {
-    if (late.submissionId == null)
-      throw new RequestError(504, "The deadline passed before the gateway sent a receipt");
+  /** Either the polling budget or one request can expire. Resume only when we have an ID. */
+  private static ObjectNode timedOut(String kind, String submissionId, Submission last) throws RequestError {
+    String reason = kind.equals("request") ? "A gateway request timed out." : "The wait timed out.";
+    if (submissionId == null) throw new RequestError(504, reason + " No receipt was received.");
     return JSON.createObjectNode()
         .put("completed", false)
-        .put("submissionId", late.submissionId)
-        .put("gatewayStatus", late.submission == null ? null : late.submission.statusText())
-        .put("reason", "The wait timed out. Resume by ID to check the result.");
+        .put("timeout", kind)
+        .put("submissionId", submissionId)
+        .put("gatewayStatus", last == null ? null : last.statusText())
+        .put("reason", reason + " Resume by ID to check the result.");
   }
   // snippet:end timeout
 
@@ -1094,15 +1141,16 @@ public final class Registry {
     // snippet:start client
     var env = System.getenv();
     String token = env.getOrDefault("SCINTX_TOKEN", "");
-    var gateway =
-        new ScintxClient(
-            Config.builder(env.getOrDefault("SCINTX_BASE_URL", "http://gateway:8080"))
-                .token(token.isEmpty() ? null : token)
-                .timeout(Duration.ofSeconds(10))
-                .uploadTimeout(Duration.ofSeconds(60))
-                .maxRetries(2)
-                .allowInsecureHttp(Boolean.parseBoolean(env.get("SCINTX_ALLOW_INSECURE_HTTP")))
-                .build());
+    var config = Config.builder(env.getOrDefault("SCINTX_BASE_URL", "http://gateway:8080"))
+        .token(token.isEmpty() ? null : token)
+        .timeout(Duration.ofSeconds(10))
+        .uploadTimeout(Duration.ofSeconds(60))
+        .maxRetries(2)
+        .allowInsecureHttp(Boolean.parseBoolean(env.get("SCINTX_ALLOW_INSECURE_HTTP")))
+        .build();
+    // Pass our own HTTP client so the demo can show the SDK's calls in Activity.
+    var trace = new GatewayTrace(config);
+    var gateway = new ScintxClient(config, trace);
     Path policy = Path.of(env.getOrDefault("SCINTX_POLICY_FILE", "/app/policy.yaml"));
     var registry =
         new Registry(
@@ -1126,6 +1174,7 @@ public final class Registry {
                   registry.worker.shutdownNow();
                   http.shutdownNow();
                   gateway.close();
+                  trace.close();
                 }));
     registry.workerTask = registry.worker.scheduleWithFixedDelay(registry::tick, 0, 250, TimeUnit.MILLISECONDS);
     // snippet:end shutdown

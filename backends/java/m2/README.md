@@ -10,8 +10,13 @@ OpenJavaesque is a sample registry that checks each package with SCINTX before p
 | Decision | [`DecisionMapping`](DecisionMapping.java) | Turns the verdict into Publish, Review or Deny. |
 | Policy page | [`PolicyFile`](PolicyFile.java) | Marks which policy rules matched. It never evaluates the policy. |
 | Registry | [`Registry`](Registry.java) | Saves jobs, runs the worker, accepts uploads and serves HTTP. |
+| Activity | [`GatewayTrace`](GatewayTrace.java) | Observes the Java SDK’s HTTP calls for a quick check. |
 
-In the first step, the **Example** selector compares calls using the same result. The registry runs `evaluate` for quick checks and schedules `submit` and `read` for publication requests. The other examples in `GatewayReview` run in the Java tests. The background example runs the synchronous SDK call on a caller-owned `ExecutorService`.
+Choose a **Submission method** below the package before running a check. Start with **Synchronous assessment**. Try **Completion callback** to see the finish time, or **Async with a Java executor** to run the blocking call on a worker thread. **Wait for the scan** and **SDK polling** retrieve the policy separately. **Registry polling** saves a publication request. **Single status check** and **Resume by ID** reuse a saved sample’s submission without another upload.
+
+On the result page, **Submission method** lets you compare code without issuing requests. The option marked **used here** identifies the path that actually ran.
+
+Open **Activity** for the observed order of calls. Quick checks record request types, start times and HTTP statuses through an injected Java HTTP client. The trace omits headers, request bodies and response bodies. The separate aggregate read supplies provider details for the UI. Saved submissions show the registry’s durable milestones and poll counts.
 
 ## From verdict to decision
 
@@ -74,15 +79,17 @@ var scan = assessment.submission();
 var report = assessment.policyReport();
 ```
 
-OpenJavaesque's `POST /api/check` uses the overload that takes `WaitOptions` and a completion callback. The callback records `callbackAt`. The registry separately calls `fetchAggregateReport()` to show which providers the gateway selected. The gateway keeps the submission, but the registry only previews the decision. It creates no job or public listing.
+For `POST /api/check`, send a PURL or digest and a `strategy` of `evaluate_sync`, `evaluate`, `background`, `run_scan` or `handle_wait`. Omitting the strategy preserves the callback path (`evaluate`). With a saved `submissionId`, choose `poll_once` or `resume` (default). A completed check reads the aggregate report for provider selection. The registry previews the decision without saving a job or public listing.
 
 ```sh
 curl -sS -H 'Content-Type: application/json' -d '{"purl":"pkg:maven/org.example.inkwell/atlas-export@3.2.0"}' http://localhost:8081/api/check
 ```
 
-The default deadline is 10 seconds. Set `deadlineMs` between 1 and 30,000 to change it. If the wait times out after the receipt arrives, the registry reads `submissionId` from `PollTimeoutException` and returns it with HTTP 202. Send `{"submissionId":"..."}` to the same route. The registry binds a handle to that ID, calls `waitForCompletion()` and fetches the report without a second submission.
+The synchronous assessment uses the SDK defaults (30 seconds). The other wait strategies use 10 seconds unless the caller sets `deadlineMs` between 1 and 30,000. Individual HTTP requests have their own timeout. Calls to fetch reports after a separate wait have their own request budgets too.
 
-If `PollTimeoutException` carries no ID, the registry returns HTTP 504. If the gateway might have accepted the submission but the receipt was lost, the registry returns HTTP 502 and skips the retry.
+After a `PollTimeoutException` or `RequestTimeoutException` with a known ID, the registry returns HTTP 202 with `timeout` set to `poll` or `request` and the original `submissionId`. Send `{"submissionId":"..."}` to resume without a second submission. Set `strategy` to `poll_once` to check once. HTTP 202 with `pending: true` means that read returned a nonterminal scan.
+
+Timeouts without an ID return HTTP 504. A lost receipt can mean the gateway accepted the request. The registry returns HTTP 502 with `kind: "ambiguous"` and skips the retry.
 
 `GET /api/policy` returns the policy file and its rules. `GET /api/gateway` reports the gateway's health and readiness.
 

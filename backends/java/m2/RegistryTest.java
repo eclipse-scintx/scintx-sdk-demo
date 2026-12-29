@@ -16,6 +16,7 @@ import java.nio.file.*;
 import java.time.Duration;
 import java.util.*;
 import java.util.concurrent.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
@@ -350,8 +351,8 @@ public final class RegistryTest {
               && source.body().contains("public final class Registry {"),
           "fixed Java source");
       for (var file : Map.of(
-          "registry", List.of("client", "shutdown", "input", "upload", "receipt", "quick_check", "timeout",
-              "scan_job", "verify", "visibility"),
+          "registry", List.of("client", "shutdown", "input", "upload", "receipt", "quick_check",
+              "timeout_catches", "timeout", "scan_job", "verify", "visibility"),
           "gateway", List.of("imports", "submit", "evaluate_sync", "evaluate", "run_scan", "handle_wait",
               "background", "resume", "aggregate", "registry_poll", "poll_once", "policy_read",
               "summary", "policy", "evidence", "status"),
@@ -907,8 +908,8 @@ public final class RegistryTest {
       var artifact = new PurlArtifact(receipt.at("/artifact/purl").asText());
       var wait = new WaitOptions(Duration.ofSeconds(5), Duration.ofMillis(10));
       var expected = gateway.evaluateSync(artifact);
-      check(expected.submission().wire().equals(clean)
-          && expected.policy().wire().equals(clean.required("policyReport"))
+      check(expected.result().submission().wire().equals(clean)
+          && expected.result().policyReport().wire().equals(clean.required("policyReport"))
           && expected.aggregate().wire().equals(clean.required("aggregateReport"))
           && steps.equals(List.of(create, fetch, policy, aggregate)), "default evaluation: " + steps);
 
@@ -931,7 +932,7 @@ public final class RegistryTest {
       });
       try {
         var assessment = gateway.background(artifact, wait, worker).get(10, TimeUnit.SECONDS);
-        check(assessment.submission().equals(expected.submission()) && assessment.policyReport().equals(expected.policy())
+        check(assessment.equals(expected.result())
             && steps.equals(List.of("worker", create, fetch, policy)) && !worker.isShutdown(),
             "assessment on caller-owned worker: " + steps);
       } finally {
@@ -945,11 +946,77 @@ public final class RegistryTest {
           && steps.equals(List.of(fetch)), "one pending read without callback or policy: " + steps);
       current.set(clean);
       var done = gateway.pollOnce(id, completed);
-      check(done.snapshot().equals(expected.submission()) && done.policy().equals(expected.policy())
+      check(done.snapshot().equals(expected.result().submission())
+          && done.policy().equals(expected.result().policyReport())
           && steps.equals(List.of(fetch, fetch, "callback", policy)), "completion without resubmission: " + steps);
     } finally {
       server.stop(0);
     }
+  }
+
+  private static void checkTrace(JsonNode page, String... events) {
+    var seen = new ArrayList<String>();
+    for (var row : page.required("activity")) {
+      String type = row.required("type").asText();
+      seen.add(type);
+      if (type.startsWith("http_")) {
+        int status = type.equals("http_create") ? 202 : 200;
+        check(row.size() == 3 && row.required("status").asInt() == status, "HTTP metadata only");
+      } else {
+        check(row.size() == 2, "only the event and its time are recorded");
+      }
+      var at = row.required("at");
+      check(at.asText().endsWith("Z"), "UTC activity time");
+      if (type.equals("callback")) check(at.equals(page.required("callbackAt")), "callback time");
+    }
+    check(seen.equals(List.of(events)), "quick check activity: " + seen);
+  }
+
+  /** Every selected strategy reaches the matching SDK method and preserves the original verdict. */
+  private static void selectedChecks(HttpClient client, String origin, String id, String purl,
+      JsonNode expected, AtomicInteger posts, AtomicBoolean finished)
+      throws Exception {
+    int before = posts.get();
+    for (String mode : List.of("evaluate_sync", "evaluate", "background", "run_scan", "handle_wait")) {
+      var body = purl + ",\"strategy\":\"" + mode + "\"}";
+      var page = send(client, origin, "/api/check", body, 200);
+      boolean callback = mode.equals("evaluate") || mode.equals("handle_wait");
+      before++;
+      check(page.required("strategy").asText().equals(mode) && page.has("callbackAt") == callback
+          && page.required("summary").equals(expected.required("summary"))
+          && page.required("decision").equals(expected.required("decision"))
+          && posts.get() == before, "one submission via " + mode);
+      switch (mode) {
+        case "evaluate" -> checkTrace(page, mode, "http_create", "http_status",
+            "http_policy", "callback", "http_aggregate", "decision");
+        case "handle_wait" -> checkTrace(page, mode, "http_create", "http_status",
+            "callback", "http_policy", "http_aggregate", "decision");
+        default -> checkTrace(page, mode, "http_create", "http_status",
+            "http_policy", "http_aggregate", "decision");
+      }
+    }
+
+    String saved = "{\"submissionId\":\"" + id + "\"";
+    String once = saved + ",\"strategy\":\"poll_once\"}";
+    finished.set(false);
+    var pending = send(client, origin, "/api/check", once, 202);
+    checkTrace(pending, "poll_once", "http_status", "pending");
+    check(pending.required("pending").asBoolean() && !pending.required("completed").asBoolean()
+        && pending.required("gatewayStatus").asText().equals("running")
+        && !pending.has("callbackAt") && !pending.has("decision"), "one pending read");
+    finished.set(true);
+    var read = send(client, origin, "/api/check", once, 200);
+    checkTrace(read, "poll_once", "http_status", "callback", "http_policy", "http_aggregate", "decision");
+    check(read.has("callbackAt") && read.required("strategy").asText().equals("poll_once")
+        && read.required("summary").equals(expected.required("summary")), "terminal read");
+    var resumed = send(client, origin, "/api/check", saved + ",\"strategy\":\"resume\"}", 200);
+    checkTrace(resumed, "resume", "http_status", "http_policy", "http_aggregate", "decision");
+    check(!resumed.has("callbackAt") && resumed.required("strategy").asText().equals("resume")
+        && resumed.required("summary").equals(expected.required("summary")), "resume by ID");
+    for (String bad : List.of(purl + ",\"strategy\":\"resume\"}", purl + ",\"strategy\":null}",
+        purl + ",\"strategy\":\"submit\"}", saved + ",\"strategy\":\"evaluate\"}"))
+      send(client, origin, "/api/check", bad, 400);
+    check(posts.get() == before, "resumes, status reads and invalid requests never submit");
   }
 
   /** The one-call check saves nothing. A timeout keeps the ID so the check can resume. */
@@ -966,28 +1033,42 @@ public final class RegistryTest {
         .put("description", "High").putArray("matches");
     clean.put("policyVerdict", "violated");
     if (clean.has("policy")) clean.set("policy", report.get("policy"));
-    var finished = new java.util.concurrent.atomic.AtomicBoolean(true);
-    var lost = new java.util.concurrent.atomic.AtomicBoolean();
+    var finished = new AtomicBoolean(true);
+    var lost = new AtomicBoolean();
+    var reject = new AtomicBoolean();
+    var stall = new AtomicBoolean();
+    var releaseRead = new CountDownLatch(1);
     var posts = new AtomicInteger();
     var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     upstream.createContext("/v1/submissions", x -> {
       String path = x.getRequestURI().getPath();
       if (x.getRequestMethod().equals("POST")) {
         posts.incrementAndGet();
-        if (lost.get()) {
+        if (reject.get()) {
+          reply(x, 422, Map.of("detail", "untrusted upstream details"));
+        } else if (lost.get()) {
           x.getRequestBody().readAllBytes();
           x.close();
         } else reply(x, 202, receipt);
       } else if (path.endsWith("/policy-report")) reply(x, 200, report);
       else if (path.endsWith("/aggregate-report")) reply(x, 200, clean.get("aggregateReport"));
-      else reply(x, 200, finished.get() ? clean : receipt.deepCopy().put("status", "running"));
+      else if (stall.get()) {
+        try {
+          releaseRead.await(12, TimeUnit.SECONDS);
+        } catch (InterruptedException stopped) {
+          Thread.currentThread().interrupt();
+        } finally {
+          x.close();
+        }
+      } else reply(x, 200, finished.get() ? clean : receipt.deepCopy().put("status", "running"));
     });
     upstream.createContext("/healthz", x -> reply(x, 200, Map.of("status", "ok", "instanceId", "demo", "version", "1")));
     upstream.createContext("/readyz", x -> reply(x, 200, Map.of("status", "ready", "instanceId", "demo")));
     upstream.start();
     var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
-    try (var gateway = new ScintxClient(Config.builder("http://127.0.0.1:" + upstream.getAddress().getPort())
-        .timeout(Duration.ofSeconds(3)).maxRetries(0).build())) {
+    var config = Config.builder("http://127.0.0.1:" + upstream.getAddress().getPort())
+        .timeout(Duration.ofSeconds(3)).maxRetries(0).build();
+    try (var trace = new GatewayTrace(config); var gateway = new ScintxClient(config, trace)) {
       var app = new Registry(gateway, PolicyFile.read(policyFile), Files.createDirectories(data), null);
       http.createContext("/", app::route);
       http.start();
@@ -1007,6 +1088,7 @@ public final class RegistryTest {
       finished.set(false);
       var late = send(client, origin, "/api/check", purl + ",\"deadlineMs\":400}", 202);
       check(!late.path("completed").asBoolean(true) && late.path("submissionId").asText().equals(id)
+          && late.required("timeout").asText().equals("poll")
           && !late.has("decision") && !late.has("summary") && !late.has("callbackAt")
           && posts.get() == 2, "a timeout keeps the submission ID: " + late);
       String resume = "{\"submissionId\":\"" + id + "\",\"deadlineMs\":400}";
@@ -1017,20 +1099,43 @@ public final class RegistryTest {
           && resumed.path("decision").equals(done.path("decision")) && !resumed.has("callbackAt")
           && posts.get() == 2, "resuming never submits again");
       lost.set(true);
-      send(client, origin, "/api/check", purl + "}", 502);
-      check(posts.get() == 3, "a lost receipt is never resubmitted");
+      var ambiguous = send(client, origin, "/api/check", purl + "}", 502);
+      check(posts.get() == 3 && ambiguous.required("kind").asText().equals("ambiguous")
+          && ambiguous.has("reason"), "a lost receipt is never resubmitted");
       for (String bad : List.of("[]", "{}", purl + ",\"deadlineMs\":0}", purl + ",\"deadlineMs\":30001}",
           purl + ",\"deadlineMs\":\"5\"}", purl + ",\"submissionId\":\"" + id + "\"}",
           "{\"submissionId\":\"../healthz\"}"))
         send(client, origin, "/api/check", bad, 400);
       check(posts.get() == 3, "invalid checks never reach the gateway");
+      lost.set(false);
+      reject.set(true);
+      var rejected = send(client, origin, "/api/check", purl + ",\"strategy\":\"background\"}", 422);
+      check(rejected.required("kind").asText().equals("rejected") && rejected.has("error")
+          && !rejected.toString().contains("untrusted") && posts.get() == 4,
+          "worker preserves a definite rejection without exposing upstream details");
+      reject.set(false);
+      selectedChecks(client, origin, id, purl, done, posts, finished);
+      // Hold one status GET beyond the client's 3 s request timeout, within the 10 s workflow.
+      int before = posts.get();
+      stall.set(true);
+      try {
+        var expired = send(client, origin, "/api/check", "{\"submissionId\":\"" + id + "\"}", 202);
+        check(!expired.required("completed").asBoolean() && expired.required("submissionId").asText().equals(id)
+            && expired.required("timeout").asText().equals("request") && !expired.has("decision")
+            && !expired.has("callbackAt"), "request timeout keeps the known ID: " + expired);
+      } finally {
+        stall.set(false);
+        releaseRead.countDown();
+      }
+      var recovered = send(client, origin, "/api/check", resume, 200);
+      check(recovered.required("submissionId").asText().equals(id) && posts.get() == before,
+          "request timeout recovery reuses the same ID");
       check(app.listedScans().path("scans").isEmpty() && app.listedPackages().path("packages").isEmpty(),
           "a quick check saves and publishes nothing");
       check(send(client, origin, "/api/policy", null, 200).equals(PolicyFile.read(policyFile).json()),
           "the policy page shows the mounted file");
       var up = send(client, origin, "/api/gateway", null, 200);
       check(up.path("reachable").asBoolean() && up.at("/ready/status").asText().equals("ready"), "gateway status");
-      lost.set(false);
       var job = app.submit("pkg:npm/left-pad@1.3.0");
       app.tick();
       var saved = read(data, job.path("id").asText() + ".json");

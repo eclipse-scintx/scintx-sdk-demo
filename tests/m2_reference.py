@@ -477,6 +477,7 @@ def check_java_previews(base):
 
     # The first fragment should match the public overload used by the example.
     signatures = {
+        "ScintxClient.ScintxClient": r"ScintxClient\(Config\s+\w+,\s*HttpClient\s+\w+\)",
         "Assessments.evaluate": r"evaluate\(",
         "Submission.highestSeverity": r"highestSeverity\(",
         "Submissions.create": r"create\(\s*ArtifactInput\s+\w+\s*\)",

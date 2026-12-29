@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: EPL-2.0
 
 import {icon, escape as e} from "./icons.mjs"
-import {changeFlow, inspector, loadSources} from "./source.mjs"
+import {changeFlow, inspector, loadSources, strategyPicker} from "./source.mjs"
 import * as view from "./views.mjs"
 
 const $ = selector => document.querySelector(selector)
@@ -11,7 +11,8 @@ const dialog = $("dialog")
 const emptyHash = "sha256:e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
 const slow = {purl: "pkg:npm/osv-http500-oss-http500@1.0.0"}
 let policy, manifest, examples = [], selected, job, revision = 0, toastTimer
-let submitting = false, assessment, operation
+let submitting = false, assessment, operation, replayTarget
+let strategy = "evaluate_sync"
 
 async function request(path, body) {
   const options = !body ? {} : body instanceof FormData ? {method: "POST", body} : {
@@ -19,7 +20,14 @@ async function request(path, body) {
   }
   const response = await fetch(path, options)
   const data = await response.json()
-  if (!response.ok) throw new Error(data.reason || data.error || `Request failed (${response.status})`)
+  if (!response.ok) {
+    const guidance = {
+      rejected: "Check the artifact or submission ID before trying again.",
+      ambiguous: "The gateway may have accepted it. A second submission could duplicate the scan.",
+      unavailable: "The gateway was unable to complete this request. Check its availability.",
+    }[data.kind]
+    throw new Error([data.reason || data.error || `Request failed (${response.status})`, guidance].filter(Boolean).join(" "))
+  }
   return data
 }
 
@@ -69,6 +77,7 @@ async function gateway(show) {
       <dl>${["health", "ready"].map(key => `<div class="between"><dt><code>client.${key}()</code></dt>
         <dd>${e(status[key]?.status || "unreachable")}</dd></div>`).join("")}</dl>
       <p>${ready ? "The gateway accepts submissions." : "Check that the gateway is running and reachable."}</p>
+      <p>The Java SDK contacts a real gateway. Both providers use local replay, so this demo needs no provider account. A gateway token and credentials for live providers are configured separately.</p>
       <div class="actions"><button class="btn" data-source="client">See client setup</button>
       <button class="btn" data-source="status">See health checks</button>
       <button class="btn primary" id="recheck">Check again</button></div></div>`)
@@ -82,8 +91,9 @@ async function catalog() {
 }
 
 function source(name) {
-  const canTryTimeout = manifest.referenceMode !== "official" && ["evaluate", "quick_check", "timeout", "resume"].includes(name)
-  const content = inspector(job, name) + (canTryTimeout
+  const canTryTimeout = manifest.referenceMode !== "official" &&
+    ["minimal", "evaluate", "quick_check", "timeout_catches", "timeout", "resume"].includes(name)
+  const content = inspector(job, name, selected) + (canTryTimeout
     ? `<div class="experiment"><span>Wait just one second for a slow sample.</span>
         <button id="deadline" class="btn">Try a timeout</button></div>` : "")
   modal("Java SDK", content)
@@ -102,16 +112,143 @@ function toggle(button) {
   if (expand) button.scrollIntoView({block: "nearest"})
 }
 
+function selectStrategy() {
+  strategy = $("#strategy").value
+  const action = {submit: "Submit for publication", resume: "Resume by ID", poll_once: "Check status"}
+  $("#quick").innerHTML = `${action[strategy] || "Run check"} ${icon("right", 17)}`
+  $("#strategy-note").textContent = {
+    evaluate_sync: "One call waits for the scan and returns the verdict.",
+    evaluate: "A callback records when the assessment finishes.",
+    background: "A Java worker thread runs the check in the background.",
+    run_scan: "Wait for the scan, then fetch the policy report separately.",
+    handle_wait: "The SDK checks the status until the scan finishes.",
+    submit: "The registry saves the request and checks for results.",
+    resume: "Continue waiting on the saved ID without resubmitting.",
+    poll_once: "Read the saved submission’s status once.",
+  }[strategy]
+}
+
 function start() {
   main.className = "shell landing"
   main.replaceChildren($("#start").content.cloneNode(true))
   $("#sample").innerHTML = `<span class="package-name">${view.packageName(selected)}</span>${icon("down", 17)}`
-  $("#quick").innerHTML = `Run check ${icon("right", 17)}`
+  $("#strategy-picker").insertAdjacentHTML("afterbegin", strategyPicker("strategy", strategy, !!selected.submissionId))
+  selectStrategy()
   $("#new").innerHTML = `${icon("plus", 16)} Custom input`
   $("#sdk").insertAdjacentHTML("afterbegin", icon("code", 17))
 }
 
-function display(data) {
+function replayCheck(results, data) {
+  const steps = view.playback(data)
+  const motion = matchMedia("(prefers-reduced-motion: reduce)")
+  if (!steps || !results.animate || motion.matches) return
+
+  const cards = [...results.querySelectorAll(".step")]
+  const picker = results.querySelector("#sdk-flow")
+  const tools = results.querySelector(".tools")
+  const controls = document.createElement("div")
+  controls.className = "inline replay-controls"
+  controls.innerHTML = `<button class="square"></button>
+    <button class="square" aria-label="Next step" title="Next step">${icon("step")}</button>
+    <button class="quiet">Skip replay</button>`
+  const [pause, next, skip] = controls.children
+  $("#again").before(controls)
+  const progress = document.createElement("span")
+  progress.className = "playback"
+  progress.role = "status"
+  progress.title = "Illustrative timing. See Activity for actual event times."
+  let sweep, active, paused = false
+
+  function setPaused(value) {
+    paused = value
+    pause.innerHTML = icon(paused ? "play" : "pause")
+    pause.title = paused ? "Resume replay" : "Pause replay"
+    pause.setAttribute("aria-label", pause.title)
+    if (paused) sweep.pause()
+    else sweep.play()
+  }
+
+  function finish() {
+    if (sweep) {
+      sweep.onfinish = null
+      sweep.cancel()
+    }
+    picker.removeEventListener("change", finish)
+    motion.removeEventListener("change", finish)
+    window.removeEventListener("hashchange", finish)
+    controls.remove()
+    active?.removeAttribute("data-running")
+    progress.remove()
+    for (const card of cards) delete card.dataset.replay
+    tools.hidden = false
+  }
+
+  function show(index, line = 0) {
+    const card = cards[index]
+    if (!card || !results.isConnected) return finish()
+    const {duration, message, statements} = steps[index]
+    const count = statements?.length ?? 1
+    active?.removeAttribute("data-running")
+    active = card.querySelector(`[data-execution="${line + 1}"]`)
+    active?.setAttribute("data-running", "")
+    const track = document.createElement("span")
+    progress.replaceChildren(statements?.[line] ?? message, track)
+    if (line === 0) {
+      card.querySelector(".sdk-links, .stage .explain").append(progress)
+      card.dataset.replay = "loading"
+      card.animate([{opacity: 0, transform: "translateY(6px)"}, {opacity: 1, transform: "none"}],
+        {duration: 260, easing: "ease-out"})
+    }
+    sweep = track.animate({transform: [`scaleX(${line / count})`, `scaleX(${(line + 1) / count})`]}, {
+      duration: duration / count, fill: "both",
+    })
+    if (paused) sweep.pause()
+    sweep.onfinish = () => {
+      if (line + 1 < count) return show(index, line + 1)
+      delete card.dataset.replay
+      show(index + 1)
+    }
+  }
+
+  for (const card of cards) card.dataset.replay = "waiting"
+  tools.hidden = true
+  pause.onclick = () => setPaused(!paused)
+  next.onclick = () => {
+    setPaused(true)
+    sweep.finish()
+  }
+  skip.onclick = finish
+  picker.addEventListener("change", finish)
+  motion.addEventListener("change", finish)
+  window.addEventListener("hashchange", finish)
+  show(0)
+  setPaused(false)
+}
+
+function bindSeverityHelp(button) {
+  const note = button.nextElementSibling
+  const hide = () => { note.hidden = true }
+  const show = () => {
+    note.hidden = false
+    note.classList.toggle("below", button.getBoundingClientRect().top < note.offsetHeight + 12)
+  }
+  button.onpointerenter = event => { if (event.pointerType !== "touch") show() }
+  button.parentElement.onpointerleave = event => {
+    if (event.pointerType !== "touch" && !button.matches(":focus-visible")) hide()
+  }
+  button.onfocus = show
+  button.onclick = () => {
+    button.focus({preventScroll: true})
+    show()
+  }
+  button.onblur = hide
+}
+
+document.addEventListener("keydown", event => {
+  if (event.key === "Escape") $("#severity-note")?.setAttribute("hidden", "")
+})
+
+function display(data, replay = false) {
   job = data
   main.className = "shell reading"
   main.dataset.job = job.id || ""
@@ -134,20 +271,36 @@ function display(data) {
   const results = $(".results")
   if (job.decision) {
     results.innerHTML = view.outcome(job)
+    const info = results.querySelector(".severity-info")
+    if (info) bindSeverityHelp(info)
+    if (replay) replayCheck(results, job)
+  } else if (job.pending) {
+    results.innerHTML = `<div class="timeout">
+      <h2>Scan in progress</h2><p>The SDK read this submission once. Its status is <code>${e(job.gatewayStatus)}</code>.</p>
+      <code class="submission-id">${e(job.submissionId)}</code>
+      <div class="actions"><button class="btn primary" id="poll-once">Check again</button>
+        <button class="btn" id="resume">Resume by ID</button></div></div>`
   } else if (job.completed === false) {
     results.innerHTML = `<div class="timeout">
-      <h2>The check is still running</h2>
-      <p>The SDK raised <code>PollTimeoutException</code> when the wait ended. Resume with the same ID to avoid a second submission.</p>
+      <h2>${job.timeout === "request" ? "A gateway request timed out" : "The wait timed out"}</h2>
+      <p>The SDK raised <code>${job.timeout === "request" ? "RequestTimeoutException" : "PollTimeoutException"}</code>.
+        The gateway may have finished. Read the latest status or resume waiting with the same ID.</p>
       <code class="submission-id">${e(job.submissionId)}</code>
       <div class="actions"><button class="btn primary" id="resume">Resume by ID ${icon("right")}</button>
-        <button class="quiet" data-source="timeout">${icon("code")} See timeout handling</button></div></div>`
+        <button class="btn" id="poll-once">Check status once</button>
+        <button class="quiet" data-source="timeout_catches">${icon("code")} See timeout handling</button></div></div>`
   } else {
     const waiting = pending(job)
     results.innerHTML = `<div role="status">
       <h2>${waiting ? "Waiting for the gateway…" : "Publication stopped"}</h2>
       <p>${e(job.reason || "The registry is checking progress using the saved ID.")}</p>
+      ${job.status === "ambiguous" ? `<p>The gateway may have received the artifact. A retry could create a second submission.</p>
+        <button class="text-link" data-source="receipt">See receipt handling</button>` : ""}
       <code>${e(job.submissionId)}</code><p>Private · No registry decision yet</p>
       ${job.snapshot ? view.jsonViewer(job.snapshot) : ""}</div>`
+  }
+  if (!job.decision && job.activity?.length) {
+    results.insertAdjacentHTML("beforeend", `<div class="expanded">${view.panel(job, "activity", policy)}</div>`)
   }
 }
 
@@ -166,13 +319,17 @@ function markPage(page) {
   main.removeAttribute("data-submission")
 }
 
-async function route(poll = false) {
+async function route(poll = false, replay = false) {
   if (!poll) dialog.close()
   const version = poll ? revision : ++revision
   if (location.hash === "#packages") history.replaceState(null, "", "#submissions/published")
   const [page, focus] = location.hash.slice(1).split("/")
   const current = () => version === revision
-  if (!poll) window.scrollTo(0, 0)
+  if (!poll) {
+    replay = page === replayTarget
+    replayTarget = undefined
+    window.scrollTo(0, 0)
+  }
   try {
     if (!poll) markPage(["submissions", "policy"].includes(page) ? page : "workbench")
     if (page === "policy") {
@@ -194,14 +351,14 @@ async function route(poll = false) {
       if (current()) main.innerHTML = view.submissions(rows, focus)
       return
     }
-    if (page === "check" && assessment) return display(assessment)
+    if (page === "check" && assessment) return display(assessment, replay)
     if (!page || page === "workbench" || page === "check") return start()
     const data = await request("/jobs/" + encodeURIComponent(page))
     if (!current()) return
     const busy = dialog.open || (poll && submitting)
-    if ((!poll || !pending(data)) && !busy) display(data)
+    if ((!poll || !pending(data)) && !busy) display(data, replay)
     if (pending(data) || busy) {
-      setTimeout(() => { if (current()) route(true) }, 600)
+      setTimeout(() => { if (current()) route(true, replay) }, 600)
     }
   } catch (error) {
     if (!current()) return
@@ -210,7 +367,8 @@ async function route(poll = false) {
   }
 }
 
-function navigate(id) {
+function navigate(id, replay = false) {
+  replayTarget = replay ? id : undefined
   if (location.hash === "#" + id) route()
   else location.hash = id
 }
@@ -218,27 +376,43 @@ function navigate(id) {
 function newSubmission() {
   modal("New submission", $("#submit-form").innerHTML)
   const official = manifest.referenceMode === "official"
-  const purls = manifest.samples.filter(row => row.purl)
-  $("#purl").value = job?.purl || selected?.purl || purls[0]?.purl || ""
+  const purls = manifest.samples.filter(row => row.purl).map(row => row.purl)
+  const field = $("#purl")
+  field.value = job?.purl || selected?.purl || purls[0] || ""
   $("#purl-help").textContent = official ? "Choose one of the recorded package URLs." :
-    "Only recorded package URLs have meaningful results."
+    "Use a versioned URL from the local replay. Other versions may have no recording."
   const select = document.createElement("select")
   select.setAttribute("aria-label", "Use a recorded package URL")
   select.add(new Option("Choose a recorded URL…", ""))
-  purls.forEach(row => select.add(new Option(row.purl, row.purl)))
-  select.onchange = () => { if (select.value) $("#purl").value = select.value }
-  $("#purl").after(select)
+  const group = (label, urls) => {
+    const choices = document.createElement("optgroup")
+    choices.label = label
+    for (const url of urls) choices.append(new Option(url, url))
+    select.append(choices)
+  }
+  if (official) group("Recorded packages", purls)
+  else {
+    group("Recorded advisories", view.recordedPurls)
+    group("Synthetic examples", purls)
+  }
+  select.onchange = () => { if (select.value) field.value = select.value }
+  field.oninput = () => { select.value = "" }
+  field.after(select)
   $("#digest").value = emptyHash
   const form = $("dialog form")
+  $("#input-error").insertAdjacentHTML("beforebegin", strategyPicker("input-strategy", strategy))
   form.onchange = () => {
     for (const node of form.querySelectorAll("[data-mode]")) {
       node.hidden = node.dataset.mode !== form.elements.mode.value
       node.querySelector("input").disabled = node.hidden
     }
     $("#input-error").textContent = ""
-    $("#check-input").hidden = form.elements.mode.value === "file"
+    const upload = form.elements.mode.value === "file"
+    $("#check-input").hidden = upload
+    $("#input-strategy").closest(".strategy-row").hidden = upload
   }
-  form.onsubmit = event => { event.preventDefault(); submitForm(false) }
+  // Implicit submission (Enter) must never publish a package.
+  form.onsubmit = event => { event.preventDefault(); submitForm(true) }
 }
 
 function submitForm(quick) {
@@ -247,6 +421,7 @@ function submitForm(quick) {
   let artifact
   const mode = form.elements.mode.value
   if (mode === "file") {
+    if (quick) return
     const file = $("#file").files[0]
     if (file.size > 64 * 1024 ** 2) {
       $("#input-error").textContent = "Choose a file up to 64 MiB."
@@ -264,7 +439,15 @@ function submitForm(quick) {
   } else {
     artifact = {purl: $("#purl").value.trim()}
   }
-  run(quick, artifact)
+  run(quick, artifact, {strategy: $("#input-strategy").value})
+}
+
+function runStrategy(input, mode) {
+  const artifact = input.purl ? {purl: input.purl} : {digest: input.digest}
+  const existing = mode === "resume" || mode === "poll_once"
+  run(mode !== "submit", artifact, existing
+    ? {strategy: mode, submissionId: input.submissionId, deadlineMs: 30000}
+    : {strategy: mode})
 }
 
 async function run(quick, artifact, options = {}) {
@@ -273,26 +456,26 @@ async function run(quick, artifact, options = {}) {
   $("#request-error")?.remove()
   const version = revision
   const busy = document.createElement("div")
-  busy.className = "notice"
+  busy.className = main.querySelector(".start") && !dialog.open ? "sr-only" : "notice"
   busy.role = "status"
   busy.textContent = quick ? "Waiting for the gateway assessment…" : "Submitting to the registry…"
   const origin = dialog.open ? $("#modal-body") : main
   const form = origin.querySelector("form")
   if (form) form.prepend(busy)
   else (origin.querySelector(".start, .results") || origin).append(busy)
-  const buttons = document.querySelectorAll("#new, #sample, #quick, #submit, #publish, #resume, #deadline, #check-input, #sdk")
+  const buttons = document.querySelectorAll("#new, #sample, #strategy, #input-strategy, #quick, #submit, #publish, #resume, #poll-once, #deadline, #check-input, #sdk")
   buttons.forEach(btn => { btn.disabled = true })
   try {
     if (quick) {
       const result = await request("/api/check", options.submissionId ? options : {...artifact, ...options})
       if (revision !== version || (origin !== main && !dialog.open)) return
       assessment = {...result, ...artifact}
-      operation = result.completed ? (options.submissionId ? "resume" : "evaluate") : "timeout"
+      operation = result.completed || result.pending ? result.strategy : "timeout"
       dialog.close()
-      navigate("check")
+      navigate("check", true)
     } else {
       const receipt = await request("/jobs", artifact)
-      if (version === revision) navigate(receipt.id)
+      if (version === revision) navigate(receipt.id, true)
       else toast("Submission saved. See Submissions for its status.")
     }
   } catch (error) {
@@ -300,6 +483,7 @@ async function run(quick, artifact, options = {}) {
     if (form && dialog.open) $("#input-error").textContent = error.message
     else {
       busy.id = "request-error"
+      busy.className = "notice"
       busy.setAttribute("role", "alert")
       busy.textContent = error.message
       return
@@ -309,15 +493,6 @@ async function run(quick, artifact, options = {}) {
     submitting = false
     buttons.forEach(btn => { btn.disabled = false })
   }
-}
-
-async function compare(index) {
-  const [, a, b] = view.pairs[index]
-  const version = revision
-  try {
-    const jobs = await Promise.all([a, b].map(key => request("/jobs/" + examples.find(row => row.key === key).jobId)))
-    if (version === revision) modal("Compare samples", view.comparison(jobs, index))
-  } catch (error) { toast(error.message) }
 }
 
 document.addEventListener("click", async event => {
@@ -333,7 +508,7 @@ document.addEventListener("click", async event => {
       selected = choice
       start()
       $("#quick").focus({preventScroll: true})
-    } else navigate(d.job)
+    } else navigate(d.job, button.hasAttribute("data-replay"))
   }
   else if (d.copy) {
     try {
@@ -370,18 +545,20 @@ document.addEventListener("click", async event => {
       theme()
       break
     case "close": dialog.close(); break
+    case "about": modal("About this demo", $("#limitations").innerHTML); break
     case "gateway": case "recheck": gateway(true); break
-    case "compare": compare(0); break
     case "new": newSubmission(); break
     case "sample": modal("Choose a sample", view.samples(examples, selected.jobId)); break
     case "sdk":
-      source(!job ? "evaluate" : job.id ? (pending(job) ? "registry_poll" : "submit") : operation)
+      source(!job ? (strategy === "evaluate_sync" ? "minimal" : strategy) :
+        job.id ? (pending(job) ? "registry_poll" : "submit") : operation)
       break
     case "deadline": run(true, slow, {deadlineMs: 1000}); break
-    case "resume": run(true, job.purl ? {purl: job.purl} : {digest: job.digest}, {submissionId: job.submissionId, deadlineMs: 30000}); break
-    case "check-input": submitForm(true); break
-    case "quick": run(true, selected.purl ? {purl: selected.purl} : {digest: selected.digest}); break
-    case "submit": run(false, job.purl ? {purl: job.purl} : {digest: job.digest}); break
+    case "resume": runStrategy(job, "resume"); break
+    case "poll-once": runStrategy(job, "poll_once"); break
+    case "publish": submitForm(false); break
+    case "quick": runStrategy(selected, strategy); break
+    case "submit": runStrategy(job, "submit"); break
     case "reset-submissions":
       if (!confirm("Remove all manual submissions from OpenJavaesque? Sample submissions and gateway records will remain.")) break
       try {
@@ -393,8 +570,8 @@ document.addEventListener("click", async event => {
 })
 
 document.addEventListener("change", event => {
-  if (event.target.id === "sdk-flow") changeFlow(event.target)
-  if (event.target.id === "pair") compare(Number(event.target.value))
+  if (event.target.id === "strategy") selectStrategy()
+  if (event.target.id === "sdk-flow") changeFlow(event.target, job)
   if (event.target.id === "snippet") {
     source(event.target.value)
     $("#snippet").focus({preventScroll: true})

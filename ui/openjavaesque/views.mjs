@@ -2,11 +2,15 @@
 // SPDX-License-Identifier: EPL-2.0
 
 import {escape as e, icon, tile} from "./icons.mjs"
-import {answers, sdkStep} from "./source.mjs"
+import {answers, executionSteps, sdkStep} from "./source.mjs"
 
 const decisions = {allow: "Publish", deny: "Deny", review: "Review"}
 const verdicts = {satisfied: "allow", violated: "deny", undetermined: "review"}
 const providers = {osv: "OSV", ossindex: "OSS Index"}
+export const recordedPurls = [
+  "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
+  "pkg:npm/lodash@4.17.20",
+]
 const descriptions = {
   "inkwell-syntax": "No findings",
   "canopy-outline": "Low severity",
@@ -23,36 +27,6 @@ const examples = {
   "provider-run-incomplete": "glyph-bridge", "vulnerabilities-not-covered": "java-archive-upload",
 }
 export const newButton = `<button class="btn" id="new">${icon("plus")} New submission</button>`
-export const pairs = [
-  ["Same verdict, different decisions", "folio-preview", "atlas-export-3.1.0",
-    "Both releases satisfy the policy. OpenJavaesque acts on needs-review and treats accepted-risk as a notice."],
-  ["Same finding, different verdicts", "atlas-export-3.1.0", "atlas-export-3.2.0",
-    "OSS Index reports the same critical finding. Only version 3.1.0 has an exception in the gateway policy."],
-  ["No findings, different coverage", "inkwell-syntax", "glyph-bridge",
-    "An empty finding list can hide a failed check. OpenJavaesque holds the release with incomplete coverage."],
-]
-
-export function comparison(jobs, index) {
-  const fields = [
-    ["Highest severity", job => job.summary?.highestSeverity || "None"],
-    ["Evidence", job => job.gatewayEvidenceStatus],
-    ["Policy verdict", job => job.gatewayPolicyVerdict],
-    ["Violations", job => job.policyReport.violations.map(rule => rule.id).join(", ") || "None"],
-    ["Annotations", job => job.policyReport.annotations.map(rule => rule.id).join(", ") || "None"],
-    ["By verdict alone", job => decisions[job.decision.byVerdict]],
-    ["Registry decision", job => decisions[job.decision.action]],
-    ["Catalog", job => job.visible ? "Public" : "Private"],
-  ]
-  return `<select id="pair" aria-label="Comparison">${pairs.map(([label], i) =>
-    `<option value="${i}" ${index === i ? "selected" : ""}>${label}</option>`).join("")}</select>
-    <table class="comparison"><thead><tr><th>Sample</th>${jobs.map(job =>
-      `<th><button data-job="${e(job.id)}">${e(job.purl.split("/").pop())}</button></th>`).join("")}</tr></thead>
-    <tbody>${fields.map(([label, get]) => {
-      const [a, b] = jobs.map(get)
-      return `<tr ${a !== b ? "data-current" : ""}><th>${label}</th><td>${e(a)}</td><td>${e(b)}</td></tr>`
-    }).join("")}</tbody></table>
-    <p>${pairs[index][3]}</p>`
-}
 export const time = value => value ? e(new Date(value).toLocaleString()) : "—"
 const badge = (label, style = "") => `<span class="tag ${e(style)}">${e(label)}</span>`
 
@@ -69,11 +43,9 @@ export function packageName(job) {
 }
 
 export function samples(list, current) {
-  const compare = pairs.every(([, a, b]) => [a, b].every(key => list.some(row => row.key === key)))
   return `<div class="samples">${list.map(row => `<button data-job="${e(row.jobId)}" aria-pressed="${row.jobId === current}">
       <span class="package-name">${packageName(row)}</span><span>${e(descriptions[row.key] || row.label)}</span>
-    </button>`).join("")}</div>
-    ${compare ? `<button id="compare" class="quiet">${icon("trace")} Compare samples</button>` : ""}`
+    </button>`).join("")}</div>`
 }
 
 function ruleNames(rules) {
@@ -139,17 +111,33 @@ function decisionPath(d) {
   </dl>`
 }
 
+function providerContext(job, data) {
+  if (data.length && data.every(row => row.unsupported)) {
+    return "The gateway accepted the input. Neither provider ran because both require a versioned package URL."
+  }
+  if (data.some(row => row.explanation?.includes("requires a versioned package PURL"))) {
+    return "Both providers need a version. Try a package URL such as pkg:npm/lodash@4.17.20."
+  }
+  if (data.length && data.every(row => row.explanation?.includes("HTTP 404"))) {
+    return "No local recording matched this package and version. Neither provider supplied evidence. Try a recorded URL under Custom input."
+  }
+  if (data.some(row => row.explanation?.includes("HTTP 401"))) {
+    return "The replay simulates a provider authentication failure. No login is needed. Coverage is incomplete."
+  }
+  if (job.gatewayEvidenceStatus === "unavailable") return "Neither provider could assess this input. Zero findings here means no coverage."
+  if (job.gatewayEvidenceStatus === "partial") return "One provider didn’t finish. The SDK marks coverage as incomplete."
+  if (recordedPurls.includes(job.purl)) {
+    return "These recorded provider responses describe this version at capture time. Two reports can refer to the same vulnerability."
+  }
+  if (/^pkg:(maven\/org\.example\.inkwell\/|npm\/scintx-demo-)/.test(job.purl)) {
+    return "The gateway evaluated synthetic sample data. The SDK reads the findings locally from the scan."
+  }
+  return "The SDK reads findings from the gateway’s response without another request."
+}
+
 function providerLines(job) {
   const data = providerData(job)
-  const unsupported = data.length > 0 && data.every(row => row.unsupported)
-  const summary = {
-    complete: "The gateway checks both providers. SDK helpers summarize the findings without another request.",
-    partial: "One provider didn’t finish. The SDK marks coverage as incomplete.",
-    unavailable: unsupported
-      ? "The gateway accepted the input. Neither provider ran because both require a versioned package URL."
-      : "Neither provider could assess this input. Zero findings here means no coverage.",
-  }[job.gatewayEvidenceStatus] || "The SDK reads the available findings from the gateway’s response."
-  return `<p class="explain">${summary}</p><div class="provider-list">
+  return `<p class="explain">${providerContext(job, data)}</p><div class="provider-list">
     ${data.map(({slug, findings, status, skipped, unsupported}) => {
       const empty = unsupported ? "Unsupported input" : skipped ? "Not selected" : status === "completed" ? "No findings" : "Check incomplete"
       return `<div class="provider-line" data-provider-line="${e(slug)}">
@@ -188,10 +176,32 @@ function stage(tab, type, title, value, label, content, example) {
   </section>`
 }
 
+// Presentation time only. Activity always uses the timestamps from the request.
+const methodDuration = {
+  evaluate_sync: 2850, evaluate: 3400, background: 3400, run_scan: 2950,
+  handle_wait: 3450, submit: 3700, poll_once: 2300, resume: 2550,
+}
+
+export function playback(job) {
+  if (!job.decision) return null
+  const method = job.id ? "submit" : job.strategy
+  if (!Object.hasOwn(methodDuration, method)) return null
+  return [
+    {duration: methodDuration[method], statements: executionSteps(method)},
+    {duration: 1250, message: job.gatewayEvidenceStatus === "unavailable"
+      ? "Checking which providers could assess this input"
+      : "Checking provider coverage and counting findings"},
+    {duration: 1200, message: "Reading the gateway’s policy verdict and matched rules"},
+    {duration: 1100, message: job.id
+      ? "Applying the registry’s publication rules"
+      : "Checking whether the registry would publish"},
+  ]
+}
+
 export function outcome(job) {
   const count = job.summary?.findings
   const findings = job.gatewayEvidenceStatus === "unavailable" ? "Unavailable" :
-    count == null ? job.gatewayEvidenceStatus : `${count} finding${count === 1 ? "" : "s"}`
+    count == null ? job.gatewayEvidenceStatus : `${count} provider finding${count === 1 ? "" : "s"}`
   const visibility = job.id ? (job.visible ? "Public" : "Private") : "Unsaved"
   return `<div class="outcome">
     ${sdkStep(job)}
@@ -232,9 +242,9 @@ function providerData(job) {
     }))
     const adapter = selection.find(row => row.slug === slug)
     const skipped = adapter?.selected === false
-    const status = run?.status || (skipped ? "Not selected" : "No run recorded")
     const error = run?.error || checks.find(row => row.error)?.error
     const unsupported = skipped && adapter.reasons?.includes("unsupported_artifact_input")
+    const status = unsupported ? "Unsupported input" : run?.status || (skipped ? "Not selected" : "No run recorded")
     const explanation = unsupported
       ? "This adapter checks versioned package URLs. It cannot scan file contents or digests."
       : error?.message || error?.code || adapter?.reasons?.join(", ")
@@ -262,8 +272,9 @@ function providerResults(job) {
   const noVerdict = reports.length > 0 && reports.every(row => row.report.providerVerdict == null)
   return `<div class="between"><button class="text-link" data-source="summary">${icon("code")} See evidence helpers</button>
     <span class="coverage">Evidence ${badge(coverage, coverage === "complete" ? "good" : "")}</span></div>
-    ${unsupported ? "<p>Neither provider ran. The gateway marks these checks as errored because the adapters only accept versioned package URLs.</p>" : ""}
-    ${noVerdict ? "<p>These providers report findings without a separate provider verdict. The gateway applies the policy.</p>" : ""}
+    <p>OSV (Open Source Vulnerabilities) and Sonatype OSS Index look up known vulnerabilities by package and version. OSV also checks for reported malware. A capability groups related checks.</p>
+    ${unsupported ? "<p>Neither provider ran. The gateway marks the unsupported checks as errored. No file or digest was sent to either provider.</p>" : ""}
+    ${noVerdict ? "<p>These adapters supply findings without a separate provider verdict. The gateway applies the policy.</p>" : ""}
     ${data.map(({slug, checks, report, findings, status, explanation}) => {
       return `<section class="provider" data-provider="${e(slug)}">
         <div class="between"><div class="inline"><h3>${e(providers[slug] || slug)}</h3>
@@ -278,7 +289,10 @@ function providerResults(job) {
         ${report?.providerVerdict != null ? `<p>Provider verdict · ${e(report.providerVerdict)}</p>` : ""}
       </section>`
     }).join("") || "<p>There are no provider runs for this artifact.</p>"}
-    <button class="text-link" data-source="evidence">${icon("code")} See how the SDK reads checks</button>`
+    <div class="helper-links">
+      <button class="text-link" data-source="helpers">${icon("code")} See assessment helpers</button>
+      <button class="text-link" data-source="evidence">${icon("code")} See how the SDK reads checks</button>
+    </div>`
 }
 
 const markNames = {matched: "Matched", not_matched: "Did not match", not_evaluated: "Could not evaluate", not_reported: "Not reported"}
@@ -346,7 +360,7 @@ function rules(file, marks, report, list = [], focus = "") {
         return `<div class="rule" data-rule="${e(id)}" data-mark="${e(marks.get(id))}" ${id === focus ? "data-focus" : ""}>
           <div class="between"><button class="rule-name" data-yaml-rule="${e(id)}" aria-haspopup="dialog"
               aria-label="See ${e(id)} in policy YAML" title="See in policy YAML"><code>${e(id)}</code></button>
-            ${example ? `<button class="text-link" data-job="${e(example.jobId)}">Try ${e(sample)} ${icon("right", 15)}</button>` : ""}
+            ${example ? `<button class="text-link" data-job="${e(example.jobId)}" data-replay>Try ${e(sample)} ${icon("right", 15)}</button>` : ""}
             ${marks.has(id) ? badge(markNames[marks.get(id)]) : ""}</div>
           <p>${e(description)}</p>
           ${condition(when)}
@@ -393,6 +407,7 @@ function mapping(job) {
   return `<button class="text-link" data-source="decision">${icon("code")} See registry code</button>
     <table><thead><tr><th>Gateway verdict</th><th>By verdict alone</th></tr></thead>
       <tbody>${rows.join("")}</tbody></table>
+    <p>Publish adds a release to this demo’s catalog. Review keeps it out of the catalog. The sample has no approval queue.</p>
     <h3>Optional registry rules</h3>
     <p>OpenJavaesque reviews a satisfied release if it carries <code>needs-review</code> or
     <code>provider-run-incomplete</code>. Other annotations are informational. None change the gateway verdict.</p>
@@ -408,10 +423,23 @@ function activity(job) {
   const events = {
     submitted: ["Saved gateway receipt", "receipt"],
     registry_poll: ["Registry checked gateway status", "registry_poll"],
-    decision: ["Recorded registry decision", "decision"],
+    decision: [job.id ? "Recorded registry decision" : "Calculated decision preview", "decision"],
     error: ["Registry error", "scan_job"],
-    callback: ["SDK completion callback", "quick_check"],
+    callback: ["SDK completion callback", job.strategy === "evaluate" ? "quick_check" : job.strategy || "quick_check"],
     resumed: ["Resumed by submission ID", "resume"],
+    evaluate_sync: ["Assess with SDK defaults", "evaluate_sync"],
+    evaluate: ["Assess with a completion callback", "evaluate"],
+    handle_wait: ["Submit and let the SDK poll", "handle_wait"],
+    run_scan: ["Wait for the terminal scan", "run_scan"],
+    background: ["Run assessment on a Java executor", "background"],
+    poll_once: ["Read the saved ID once", "poll_once"],
+    resume: ["Resume by submission ID", "resume"],
+    http_create: ["POST /v1/submissions", job.strategy],
+    http_status: ["GET /v1/submissions/{id}", job.strategy],
+    http_policy: ["GET /v1/submissions/{id}/policy-report", "policy_read"],
+    http_aggregate: ["GET /v1/submissions/{id}/aggregate-report", "aggregate"],
+    timeout: ["Wait ended", "timeout"],
+    pending: ["Submission still pending", "poll_once"],
   }
   const history = job.activity || (job.callbackAt ? [{kind: "callback", at: job.callbackAt}] : [{kind: "resumed"}])
   return `<h2>${job.id ? "Submission activity" : "Quick check"}</h2>
@@ -419,9 +447,12 @@ function activity(job) {
     ${job.id ? `<p>Registry job · <a href="#${e(job.id)}"><code>${e(job.id)}</code></a></p>` :
       "<p>Only the gateway received this submission. The registry saved no job.</p>"}
     ${history.map(event => {
-      const [name, source] = events[event.kind] || [event.kind, "registry_poll"]
+      const key = event.type || event.kind
+      const [name, source] = events[key] || [key, "registry_poll"]
+      const label = key.startsWith("http_")
+        ? `<code>${e(name)}</code> <span class="tag">${e(event.status ?? "No response")}</span>` : e(name)
       return `<div class="event">
-        <div>${e(name)}${event.count ? ` × ${e(event.count)}` : ""}<small>${time(event.at)}</small></div>
+        <div>${label}${event.count ? ` × ${e(event.count)}` : ""}<small>${time(event.at)}</small></div>
         <button class="text-link" data-source="${source}" aria-label="See code for ${e(name)}">${icon("code")} See code</button>
       </div>`
     }).join("")}`
@@ -466,6 +497,7 @@ export function submissions(rows, filter = "") {
   ]
   const description = filter === "published"
     ? "Only submissions listed in the public catalog appear here."
+    : filter === "review" ? "These releases stay out of the catalog. The sample registry has no approval queue."
     : "<strong>Submit for publication</strong> saves a request here. <strong>Run check</strong> only previews the decision."
   return `<div class="heading"><div><h1>Submissions</h1>
       <p>${description}</p></div>${newButton}</div>

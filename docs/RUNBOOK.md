@@ -6,6 +6,12 @@
 
 Open [localhost:8081](http://localhost:8081/) and choose **Run check** for `folio-preview@1.4.0`. All four stages appear on the result page. This check previews the decision without saving a registry job.
 
+Choose a **Submission method** below the package to try another [way to run the check](../backends/java/m2/README.md). **Registry polling** saves a publication request. **Resume by ID** and **Single status check** read the selected sample’s existing submission. On the result page, changing **Submission method** only switches the code example.
+
+The demo replays each completed check in four steps. The arrow follows the Java example in execution order. Use **Pause replay** or **Next step** to inspect a call, or **Skip replay** to see everything immediately. The timing is illustrative. **Activity** shows the actual events. Opening a record from **Submissions** or enabling reduced motion skips the animation.
+
+On **Policy**, choose **Try** beside a rule to replay the saved example that matches it. This reads the original job without submitting the artifact again.
+
 | Stage | What happens |
 | --- | --- |
 | **Java SDK** | `assessments().evaluate()` submits the package, polls for completion and reads the gateway's policy report. |
@@ -21,7 +27,11 @@ Choose **Submit for publication**. This starts a new scan with `submissions().cr
 
 ### Explore the Java SDK
 
-In step 1, choose an **Example**. The option marked **used here** shows how the registry obtained this result. Switching examples changes the explanation and source without sending another request or changing the decision.
+Choose **Custom input** to try the recorded Log4j and lodash advisories. A provider finding is one report of an issue. Multiple providers can describe the same vulnerability. Try changing `pkg:npm/lodash@4.17.20` to `4.17.21` in the default demo to see how missing replay data differs from a completed check with no findings.
+
+**File** accepts a disposable archive through **Submit for publication**. Quick checks accept only a package URL or digest. To compare the same sample two ways, first check `pkg:npm/scintx-demo-deny@1.0.0`, then upload its [archive](../samples/scintx-demo-deny-1.0.0.tgz). Only the package URL yields vulnerability evidence.
+
+In step 1, choose a **Submission method**. The option marked **used here** shows how the registry obtained this result. Switching examples changes the explanation and source without sending another request or changing the decision.
 
 - Compare **Synchronous assessment** with **Completion callback**. Both wait for the scan and policy report. The SDK calls the completion handler on the calling thread before returning.
 - Choose **Async with a Java executor** to see how an application can run the blocking SDK call on a worker and retrieve the assessment from a Java `Future`.
@@ -31,8 +41,8 @@ In step 1, choose an **Example**. The option marked **used here** shows how the 
 Purple highlights identify SDK types and members. In `scan.findings().size()`, the SDK provides `findings()` and Java’s `List` provides `size()`. Hover over, focus or tap a highlighted name to see its source. For example, `highestSeverity()` shows both the public call and the comparison in `Evidence.java`. An ellipsis marks omitted code. Press Escape to dismiss the preview. The default source build includes these previews. A standalone SDK JAR has no matching source, so the package build shows only the highlights.
 
 - The [SDK helpers](../backends/java/m2/README.md#read-typed-results) read findings and policy details locally. Compare their values with **JSON** or select **See Java SDK code** in the first step.
-- In the code dialog, select **Assess in one call**. Choose **Try a timeout**, then **Resume by ID**. The one-second wait ends while the gateway retries failed provider calls. The same submission eventually returns `undetermined`.
-- Choose **Check another** and open the sample picker. Under **Compare samples**, try **Same finding, different verdicts**. Both `atlas-export` versions have the same critical finding. The policy exempts only `3.1.0`.
+- In the code dialog, choose **Try a timeout**. After one second, use **Check status once** for one snapshot or **Resume by ID** to wait again. Check the ID in **Activity**. The same submission eventually returns `undetermined` because the simulated providers are unavailable.
+- Under **Handle a timeout**, compare an overall polling deadline with a single request timeout. Neither tells you whether the gateway has finished. **Rejected or missing receipt** shows why an uncertain submission cannot safely be repeated. To exercise an explicit rejection, use **Custom input** with a malformed package URL such as `not-a-purl`.
 - On **Demo**, **Custom input** accepts a package URL, digest or file. The JAR in the picker opens its saved job. To scan it again, upload the [sample JAR](../samples/README.md#other-uploads-and-digests). The registry discards the bytes after submission.
 
 ## Follow a package through review

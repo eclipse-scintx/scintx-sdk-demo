@@ -16,7 +16,9 @@ import org.eclipse.scintx.sdk.WaitOptions;
 import java.io.IOException;
 import java.time.Duration;
 import java.util.List;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
 import java.util.function.Consumer;
 
@@ -25,7 +27,7 @@ import java.util.function.Consumer;
  * gateway said. {@link DecisionMapping} decides what the registry does about it.
  */
 final class GatewayReview {
-  private static final Duration POLL = Duration.ofMillis(100);
+  static final Duration POLL = Duration.ofMillis(100);
   private final ScintxClient client;
 
   GatewayReview(ScintxClient client) {
@@ -36,7 +38,7 @@ final class GatewayReview {
   record Observation(Submission snapshot, PolicyReport policy) {}
 
   /** A finished quick check, with each provider's selection and run details. */
-  record Check(Submission submission, PolicyReport policy, AggregateReport aggregate) {}
+  record Check(Assessment result, AggregateReport aggregate) {}
 
   static final class ReportConflictException extends IOException {
     final transient Submission snapshot;
@@ -50,8 +52,8 @@ final class GatewayReview {
   // snippet:start evaluate_sync
   /** Wait for the submission and its policy report using the SDK defaults. */
   Check evaluateSync(ArtifactInput artifact) throws IOException, InterruptedException {
-    var assessment = client.assessments().evaluate(artifact);
-    return withProviders(assessment.submission(), assessment.policyReport());
+    var result = client.assessments().evaluate(artifact);
+    return withProviders(result);
   }
   // snippet:end evaluate_sync
 
@@ -61,7 +63,7 @@ final class GatewayReview {
       throws IOException, InterruptedException {
     var wait = new WaitOptions(deadline, POLL);
     var assessment = client.assessments().evaluate(artifact, wait, onComplete);
-    return withProviders(assessment.submission(), assessment.policyReport());
+    return withProviders(assessment);
   }
   // snippet:end evaluate
 
@@ -70,7 +72,7 @@ final class GatewayReview {
   Check runScan(ArtifactInput artifact, WaitOptions wait) throws IOException, InterruptedException {
     var scan = client.assessments().run(artifact, wait);
     var handle = client.submissions().get(scan.id());
-    return withProviders(scan, handle.fetchPolicyReport());
+    return withProviders(new Assessment(scan, handle.fetchPolicyReport()));
   }
   // snippet:end run_scan
 
@@ -80,7 +82,7 @@ final class GatewayReview {
       throws IOException, InterruptedException {
     var handle = client.submissions().create(artifact);
     var scan = handle.waitForCompletion(wait, onComplete);
-    return withProviders(scan, handle.fetchPolicyReport());
+    return withProviders(new Assessment(scan, handle.fetchPolicyReport()));
   }
   // snippet:end handle_wait
 
@@ -91,22 +93,40 @@ final class GatewayReview {
   }
   // snippet:end background
 
+  /** The demo owns its executor. The HTTP response still waits for the result. */
+  Check backgroundCheck(ArtifactInput artifact, WaitOptions wait)
+      throws IOException, InterruptedException {
+    var worker = Executors.newSingleThreadExecutor(GatewayTrace::worker);
+    try {
+      var future = background(artifact, wait, worker);
+      return withProviders(future.get());
+    } catch (ExecutionException failed) {
+      // Preserve the SDK error and any recovery ID across the Future boundary.
+      if (failed.getCause() instanceof IOException error) throw error;
+      if (failed.getCause() instanceof InterruptedException stopped) throw stopped;
+      throw new IOException("Assessment worker failed", failed.getCause());
+    } finally {
+      worker.shutdownNow();
+    }
+  }
+
   // snippet:start resume
   /** The polling deadline only stops our wait. Reuse the original submission. */
   Check resume(String submissionId, Duration deadline) throws IOException, InterruptedException {
     var handle = client.submissions().get(submissionId);
     var submission = handle.waitForCompletion(new WaitOptions(deadline, POLL));
-    return withProviders(submission, handle.fetchPolicyReport());
+    return withProviders(new Assessment(submission, handle.fetchPolicyReport()));
   }
   // snippet:end resume
 
   // snippet:start aggregate
   /** Fetch the provider selection separately, once the policy report is available. */
-  private Check withProviders(Submission submission, PolicyReport policy)
-      throws IOException, InterruptedException {
-    if (!agree(submission.wire(), policy.wire())) throw new ReportConflictException(submission);
+  Check withProviders(Assessment result) throws IOException, InterruptedException {
+    var submission = result.submission();
+    if (!agree(submission.wire(), result.policyReport().wire()))
+      throw new ReportConflictException(submission);
     var handle = client.submissions().get(submission.id());
-    return new Check(submission, policy, handle.fetchAggregateReport());
+    return new Check(result, handle.fetchAggregateReport());
   }
   // snippet:end aggregate
 
@@ -165,8 +185,9 @@ final class GatewayReview {
   // snippet:end status
 
   /** SDK helpers read this snapshot locally. They do not query either provider again. */
-  static ObjectNode summary(Submission scan, PolicyReport report) {
+  static ObjectNode summary(Assessment result) {
     // snippet:start summary
+    var scan = result.submission();
     var findings = scan.findings();
     var highest = scan.highestSeverity();
     boolean highOrWorse = scan.hasFindingAtLeast(Severity.HIGH);
@@ -174,7 +195,8 @@ final class GatewayReview {
     // snippet:end summary
 
     // snippet:start policy
-    var verdict = report.policyVerdict();
+    var verdict = result.verdict();
+    var report = result.policyReport();
     var status = report.evidenceStatus();
     var violations = report.violations();
     var annotations = report.annotations();

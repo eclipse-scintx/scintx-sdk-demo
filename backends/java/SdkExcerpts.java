@@ -40,25 +40,28 @@ public final class SdkExcerpts {
       ScintxClient ScintxClient.ScintxClient ScintxClient.submissions ScintxClient.assessments
       ScintxClient.jsonMapper ScintxClient.health ScintxClient.ready ScintxClient.close
       Config Config.builder Builder.token Builder.timeout Builder.maxRetries Builder.uploadTimeout
-      Builder.allowInsecureHttp Builder.build WaitOptions
-      ArtifactInput PurlArtifact DigestArtifact ContentArtifact ContentArtifact.of
-      Assessment Assessments.evaluate Assessment.submission Assessment.policyReport
+      Builder.allowInsecureHttp Builder.build WaitOptions WaitOptions.defaults
+      ArtifactInput PurlArtifact DigestArtifact DigestArtifact.fromHex ContentArtifact ContentArtifact.of ContentArtifact.fromFile
+      Assessment Assessments.evaluate Assessment.submission Assessment.policyReport Assessment.verdict
       Assessments.evaluate(ArtifactInput) Assessments.evaluate(ArtifactInput,WaitOptions) Assessments.run
       SubmissionHandle.waitForCompletion(WaitOptions,Consumer<Submission>) SubmissionHandle.fetch(Consumer<Submission>)
-      Submissions.create Submissions.get SubmissionHandle.acceptedSnapshot SubmissionHandle.fetch
+      Submissions.create Submissions.get SubmissionHandle.id SubmissionHandle.acceptedSnapshot SubmissionHandle.fetch
       SubmissionHandle.waitForCompletion SubmissionHandle.fetchAggregateReport SubmissionHandle.fetchPolicyReport
       Submission Submission.wire Submission.id Submission.statusText Submission.isTerminal
       Submission.checks Submission.findings Submission.highestSeverity Submission.hasCompleteCoverage
-      Submission.hasFindingAtLeast Severity Severity.HIGH AggregateReport
+      Submission.hasFindingAtLeast Submission.hasEvaluatedCheck Submission.reportsFor
+      Submission.aggregateReport Submission.policyReport Severity Severity.HIGH Severity.wireValue AggregateReport
       AttributedCheck.provider AttributedCheck.providerRunId AttributedCheck.report AttributedCheck.capability
       AttributedCheck.coverage AttributedCheck.name AttributedCheck.check AttributedCheck.error
       AttributedCheck.isEvaluated AttributedCheck.findings ProviderReport.id CapabilityReport.statusText
       CheckReport.statusText CheckReport.wire Finding.id Finding.severity
       PolicyReport PolicyReport.policyVerdict PolicyReport.evidenceStatus PolicyReport.violations
       PolicyReport.annotations PolicyReport.unresolvedRules PolicyReport.policy PolicyReport.wire
+      PolicyReport.hasViolation PolicyReport.hasAnnotation
       PolicyRef.id PolicyRef.version TriggeredRule TriggeredRule.id
       PolicyVerdict PolicyVerdict.SATISFIED PolicyVerdict.VIOLATED
       PollTimeoutException GatewayException.submissionId GatewayException.submission
+      RequestTimeoutException RequestTimeoutException.submissionId RequestTimeoutException.submission
       AmbiguousSubmissionException HttpStatusException HttpStatusException.status
       """.strip().split("\\s+"));
 
@@ -232,13 +235,14 @@ public final class SdkExcerpts {
 
   private Preview preview(String key) {
     var entry = get(switch (key) {
-      case "ScintxClient.ScintxClient" -> key + "(Config)";
+      case "ScintxClient.ScintxClient" -> key + "(Config,HttpClient)";
       case "SubmissionHandle.fetch" -> key + "()";
       case "SubmissionHandle.waitForCompletion" -> key + "(WaitOptions)";
       case "Assessments.evaluate" -> key + "(ArtifactInput,WaitOptions,Consumer<Assessment>)";
       case "Assessments.run" -> key + "(ArtifactInput,WaitOptions)";
       case "Submissions.create" -> key + "(ArtifactInput)";
       case "ContentArtifact.of" -> key + "(InputStream,String,String)";
+      case "ContentArtifact.fromFile" -> key + "(Path)";
       default -> key;
     });
     var helpers = new LinkedHashSet<Excerpt>();
@@ -298,6 +302,8 @@ public final class SdkExcerpts {
           get("DigestArtifact.DigestArtifact(Digest)"));
       case "ArtifactInput", "ContentArtifact" -> List.of(get("SubmissionRequest.SubmissionRequest"));
       case "ContentArtifact.of" -> List.of(get("UploadSource.of(InputStream,String,String)"));
+      case "ContentArtifact.fromFile" -> List.of(get("UploadSource.of(Path,String,String)"));
+      case "DigestArtifact.fromHex" -> List.of(get("DigestArtifact.DigestArtifact(Digest)"));
 
       case "Assessment", "Assessment.submission", "Assessment.policyReport" ->
           List.of(get("Assessments.evaluate(ArtifactInput,WaitOptions,Consumer<Assessment>)"));
@@ -310,6 +316,8 @@ public final class SdkExcerpts {
       case "GatewayException.submissionId", "GatewayException.submission" -> List.of(get("GatewayException.GatewayException"));
       case "PollTimeoutException" -> List.of(get("Polling.waitUntil throws PollTimeoutException"),
           get("PollTimeoutException.PollTimeoutException(String,Submission,Throwable)"));
+      case "RequestTimeoutException", "RequestTimeoutException.submissionId", "RequestTimeoutException.submission" ->
+          List.of(get("RequestTimeoutException.RequestTimeoutException"));
       case "AmbiguousSubmissionException" -> List.of(get("Submissions.create throws AmbiguousSubmissionException"),
           get("AmbiguousSubmissionException.AmbiguousSubmissionException"));
       case "HttpStatusException", "HttpStatusException.status" ->

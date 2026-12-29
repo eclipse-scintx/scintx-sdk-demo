@@ -50,7 +50,8 @@
 }
 
 * { box-sizing: border-box }
-[hidden], :empty:is([role=alert], #toast) { display: none }
+[hidden] { display: none !important }
+:empty:is([role=alert], #toast) { display: none }
 .sr-only, .switch input { position: absolute; clip-path: inset(50%); width: 1px; height: 1px }
 body {
   min-height: 100svh;
@@ -132,7 +133,8 @@ footer {
   border-top: 1px solid var(--border);
   font-size: 13px;
 }
-.signature { font-size: 11px; letter-spacing: .09em; font-weight: 600 }
+footer .signature { font-size: 13px; font-weight: 600; color: var(--accent) }
+.demo-notes h3:not(:first-child) { margin-top: 20px }
 footer .inline { margin-left: auto }
 #gateway { font-size: inherit }
 .dot { width: 7px; height: 7px; border-radius: 50%; background: var(--warn) }
@@ -144,20 +146,51 @@ footer .inline { margin-left: auto }
 .parcel { display: block; width: 152px; margin: 0 auto 24px; color: var(--accent) }
 .start h1 { font-size: clamp(32px, 4vw, 39px); letter-spacing: -.045em }
 .start p { font-size: 16px; margin-top: 10px; text-wrap: balance }
+.strategy-row { font-size: 14px; color: var(--muted) }
+.strategy-row label { white-space: nowrap }
+form .strategy-row { margin-top: 20px }
+form .strategy-row select { color: var(--ink); padding-block: 8px }
+#strategy-picker { margin: 16px auto 18px }
+#strategy-picker .strategy-row { justify-content: center; flex-wrap: wrap; gap: 4px 10px }
+#strategy-picker label { display: inline-flex; align-items: center; gap: 6px; cursor: pointer }
+#strategy-picker .picker { flex: 0 1 auto; color: var(--accent) }
+#strategy {
+  field-sizing: content;
+  width: auto;
+  padding: 6px 30px 6px 11px;
+  font-size: 14px;
+  color: var(--accent);
+  background: var(--tint);
+  border-color: transparent;
+}
+#strategy-picker .picker svg { right: 9px }
+#strategy:hover { border-color: var(--line) }
+#strategy :is(optgroup, option) { color: var(--ink); background: var(--paper) }
+#strategy-note { margin-top: 4px; font-size: 14px }
 .launch {
-  display: grid;
-  grid-template-columns: minmax(0, 1fr) auto;
-  margin: 34px auto 14px;
+  display: flex;
+  flex-wrap: wrap;
+  margin: 34px auto 0;
   width: min(454px, 100%);
   gap: 10px;
 }
-.launch button { min-height: 50px; font-size: 15px }
-#sample { display: flex; align-items: center; justify-content: space-between; gap: 8px }
+.launch button { flex: 1 1 max-content; min-height: 50px; font-size: 15px }
+#sample { flex-grow: 3; display: flex; align-items: center; justify-content: space-between; gap: 8px }
 .package-name { min-width: 0; gap: 10px; text-align: left; line-height: 1.4 }
 .package-name b { font-weight: 500 }
 .version { color: var(--muted); font-size: 14px; font-weight: 400; letter-spacing: 0 }
 #sample > svg { color: var(--muted) }
 #quick { padding-inline: 20px; gap: 12px }
+@media (prefers-reduced-motion: no-preference) {
+  #quick:disabled svg {
+    border: 2px solid currentColor;
+    border-right-color: transparent;
+    border-radius: 50%;
+    animation: waiting .8s linear infinite;
+  }
+  #quick:disabled path { display: none }
+}
+@keyframes waiting { to { transform: rotate(1turn) } }
 .alternatives { display: flex; justify-content: center; flex-wrap: wrap; gap: 6px 24px }
 .alternatives button:hover, .release .quiet:hover { color: var(--accent) }
 .notice, [role=alert] { margin: 14px 0; font-size: 14px; color: var(--muted) }
@@ -299,13 +332,61 @@ footer .inline { margin-left: auto }
 .step .calls { padding: 16px 18px; line-height: 1.7; white-space: pre-wrap; overflow-wrap: anywhere; max-height: none }
 .calls > code {
   display: block;
+  position: relative;
   font: inherit;
   padding: 13px 16px;
   background: var(--code-bg);
   border: 1px solid var(--border);
   border-radius: 10px;
 }
+.calls [data-running] {
+  background: var(--tint);
+  box-decoration-break: clone;
+  box-shadow: 0 0 0 2px var(--tint);
+}
+.calls [data-running]::before {
+  content: "";
+  position: absolute;
+  left: 3px;
+  margin-top: .48em;
+  border-block: .4em solid transparent;
+  border-left: .42em solid var(--accent);
+}
+.replay-controls { gap: 0; color: var(--muted) }
+.replay-controls .quiet { margin-inline: 6px 12px }
+.calls > span { display: block; font: 500 13px/1.5 var(--sans, system-ui); color: var(--muted); margin-bottom: 6px }
+.calls > .worker { margin-top: 15px }
 .sdk-links { margin-top: 10px; gap: 4px 18px }
+.step[data-replay=waiting],
+.step[data-replay=loading] :is(.sdk-links, .stage > :not(h2), .big, .answers > div),
+.step[data-replay=loading]::after { visibility: hidden }
+.step[data-replay=loading] :is(.sdk-links, .explain, .answers) { position: relative }
+.step[data-replay=loading] .answers::before {
+  content: "";
+  position: absolute;
+  inset: 0 8%;
+  --bar: linear-gradient(var(--border), var(--border));
+  background: var(--bar) left calc(50% - 28px) / 72% 8px,
+    var(--bar) left center / 89% 8px, var(--bar) left calc(50% + 28px) / 55% 8px;
+  background-repeat: no-repeat;
+}
+.playback {
+  visibility: visible;
+  position: absolute;
+  inset: 0;
+  align-content: center;
+  color: var(--accent);
+  font-size: 14px;
+  font-weight: 500;
+  line-height: 1.4;
+}
+.playback::after, .playback span {
+  display: block;
+  height: 3px;
+  border-radius: 3px;
+}
+.playback::after { content: ""; background: var(--tint) }
+.playback span { margin: 6px 0 -3px; background: currentColor; transform-origin: left }
 .sdk-links .more { margin: 0 }
 .sdk-key { font-size: 13px; color: var(--muted); white-space: nowrap }
 mark.sdk {
@@ -337,6 +418,15 @@ mark[data-sdk]:is(:hover, :focus-visible, [aria-describedby]) { background: var(
 #sdk-peek .between { padding: 10px 14px; color: var(--muted); font-size: 12px; gap: 4px 16px }
 #sdk-peek pre + .between { padding-block: 4px; border-top: 1px solid var(--border) }
 #sdk-peek strong { color: var(--accent); font-size: 13px }
+#sdk-peek .sdk-help {
+  margin: 0;
+  padding: 0 14px 11px;
+  max-width: 68ch;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.45;
+}
+#sdk-peek .sdk-help small { display: block; margin-bottom: 3px; color: var(--muted); font-size: 12px }
 #sdk-peek .location { margin-left: auto }
 #sdk-peek pre {
   line-height: 1.45;
@@ -351,9 +441,36 @@ mark[data-sdk]:is(:hover, :focus-visible, [aria-describedby]) { background: var(
 }
 .answers > div { display: flex; align-items: baseline; justify-content: space-between; gap: 20px; padding: 8px 0 }
 .answers > div + div { border-top: 1px solid var(--border) }
-.answers dt { min-width: 0 }
+.answers dt { min-width: 0; overflow-wrap: anywhere }
 .answers code { font-size: 13.5px }
 .answers dd { flex: none; color: var(--accent); margin: 0; font-weight: 600 }
+.answers > div:has(.severity-help) { position: relative; flex-wrap: wrap; gap: 6px 12px }
+.answers dd:has(.severity-help) { display: flex; align-items: center; gap: 3px }
+.severity-info {
+  display: grid;
+  place-items: center;
+  width: 24px;
+  height: 24px;
+  color: var(--muted);
+  border-radius: 50%;
+}
+.severity-info:is(:hover, :focus-visible) { background: var(--tint); color: var(--accent) }
+#severity-note {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% - 8px);
+  right: 0;
+  width: min(260px, 100%);
+  padding: 10px 12px;
+  border: 1px solid var(--control);
+  border-radius: 9px;
+  background: var(--paper);
+  color: var(--ink);
+  box-shadow: 0 4px 12px #110e1c12;
+  font-size: 13px;
+  font-weight: 400;
+}
+#severity-note.below { top: calc(100% - 8px); bottom: auto }
 .step .path { font-size: 15px }
 .path dd { color: var(--ink) }
 .path strong { font-weight: 500 }
@@ -401,13 +518,13 @@ mark[data-sdk]:is(:hover, :focus-visible, [aria-describedby]) { background: var(
 .tag.critical, .tag.high { background: color-mix(in srgb, var(--warn) 10%, var(--paper)) }
 .event { display: flex; flex-wrap: wrap; gap: 8px 16px; justify-content: space-between; align-items: center }
 .event small { display: block; margin-top: 3px; color: var(--muted) }
+.event > div { min-width: 0 }
+.event code { overflow-wrap: anywhere }
+.event .tag { margin-inline-start: 5px; vertical-align: middle }
 table { border-collapse: collapse; width: 100%; margin: 12px 0 22px; font-size: 14px }
 th, td { padding: 10px; border-bottom: 1px solid var(--border); text-align: left }
 th { font-weight: 500; color: var(--muted) }
 tr[data-current], .rule[data-focus], .rule[data-mark=matched] { background: var(--tint) }
-.comparison { table-layout: fixed }
-.comparison button { color: var(--accent); text-align: left }
-.comparison button:hover { text-decoration: underline }
 
 /* Samples and custom input */
 dialog {
@@ -437,11 +554,10 @@ dialog::backdrop { background: #110e1c66 }
 }
 .samples button[aria-pressed=true], .tabs [aria-current] { background: var(--tint); color: var(--accent) }
 .samples button > span:last-child { color: var(--muted); font-size: 13px; text-align: right }
-#compare { margin: 16px 0 0 12px; color: var(--accent) }
 .switch { padding: 4px; display: flex; margin: 0 0 24px; border: 0; background: var(--shade); border-radius: 10px }
 .switch label { padding: 8px 6px; flex: 1; text-align: center; border-radius: 7px; font-size: 14px }
 .switch input:checked + label { background: var(--paper); box-shadow: 0 1px 3px #110e1c18 }
-form input, form select, #pair { display: block; width: 100%; margin: 8px 0 }
+form input, form select { display: block; width: 100%; margin: 8px 0 }
 form p { font-size: 14px }
 form .actions, #connection .actions { justify-content: flex-end }
 #connection dl > div { padding: 10px 0; border-bottom: 1px solid var(--border) }
@@ -453,8 +569,8 @@ dialog:has(.source-panel, .json-viewer, .yaml) { width: min(800px, 94%) }
 .picker { position: relative; flex: 1; min-width: 0 }
 .picker select { appearance: none; width: 100%; padding-right: 36px; font-size: 15px; font-weight: 500 }
 .picker svg { position: absolute; right: 12px; top: 50%; transform: translateY(-50%); pointer-events: none }
-.example-picker { margin-top: 14px; font-size: 14px; color: var(--muted); gap: 12px }
-.example-picker .picker { flex: 0 1 278px }
+.example-picker { margin-top: 14px; font-size: 14px; color: var(--muted); gap: 4px 12px; flex-wrap: wrap }
+.example-picker .picker { flex: 0 1 302px }
 .example-picker select { font-size: 14px; color: var(--ink); padding-block: 7px; padding-left: 12px }
 #flow-note small { display: block; font-size: 13px; margin-top: 6px }
 .source-panel p { margin-block: 14px }
@@ -476,7 +592,7 @@ pre {
 .helper-links { display: flex; gap: 4px 22px; flex-wrap: wrap; margin-top: 10px }
 .experiment, .summary { margin-top: 20px; color: var(--muted); font-size: 14px }
 .summary > div { display: flex; justify-content: space-between; gap: 10px; padding: 6px 0 }
-.summary code { color: var(--ink) }
+.summary code { color: var(--ink); overflow-wrap: anywhere }
 .summary .overline { font-weight: 600 }
 .summary [data-field] { color: var(--accent); text-align: right }
 .json-viewer { margin-top: 12px }
@@ -596,6 +712,9 @@ main.shell:has(.policy-layout) { max-width: 880px }
   .identity h1 svg { position: static; width: 32px; height: 32px; padding: 5px; border-radius: 8px }
   .identity .inline { font-size: 13px; margin-top: 6px }
   #again { min-height: 34px; padding: 4px 0; font-weight: 400; color: var(--muted); background: none; border: none }
+  .release > .inline:has(.replay-controls) { width: 100%; justify-content: space-between; flex-wrap: wrap }
+  .replay-controls { order: 1 }
+  .replay-controls .quiet { margin-right: 0 }
   .outcome { --step-gap: 18px; --rail: 0px }
   .step::before { top: 20px; left: 18px; width: 26px; height: 26px; line-height: 26px; font-size: 14px }
   .step::after { display: none }
@@ -637,8 +756,6 @@ main.shell:has(.policy-layout) { max-width: 880px }
   #close { top: 14px; right: 12px }
   .samples button { display: grid; gap: 3px; padding: 9px }
   .samples button > span:last-child { text-align: left; margin-left: 29px }
-  .comparison { font-size: 12px }
-  .comparison th, .comparison td { padding: 8px 4px }
   .snippet-menu { gap: 3px }
   .source-toolbar .sdk-key { order: 1; width: 100% }
   .picker select { font-size: 14px; padding-left: 9px }
@@ -650,9 +767,14 @@ main.shell:has(.policy-layout) { max-width: 880px }
   .example-picker { display: block }
   .example-picker .picker { margin-top: 4px }
   .step .calls { font-size: 12px; padding: 10px }
+  .summary > div:has([data-field=highestSeverity]) {
+    flex-wrap: wrap;
+    row-gap: 2px;
+  }
   .calls > code { padding: 10px }
   .sdk-links { gap: 4px 10px }
   .sdk-key { font-size: 12px }
-  .launch { grid-template-columns: minmax(0, 1fr); width: min(100%, 326px) }
-  .launch button { min-height: 47px }
+  form .strategy-row { display: block }
+  .launch { width: min(100%, 326px) }
+  .launch button { flex-basis: 100%; min-height: 47px }
 }

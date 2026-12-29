@@ -34,6 +34,8 @@ Once Compose finishes, open one of these links on the computer running Docker. T
 
 Follow the [walkthrough](docs/RUNBOOK.md#check-a-package-in-openjavaesque) or select **See Java SDK code** in the first step for the full code excerpts.
 
+Open **About this demo** for its limits. Publication affects only the local catalog. The registry has no sign-in, approval queue or periodic rescanning. Use disposable inputs. See [production considerations](docs/M2-REFERENCE.md) for details.
+
 ### Use The Node Lode or The Pip Stop
 
 For a code walkthrough, open **SDK snippets**. Both registries follow the [same eight steps](docs/RUNBOOK.md#follow-the-sdk-walkthrough), from importing the SDK and configuring the client to deciding which versions become public.
