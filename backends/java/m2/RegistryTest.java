@@ -308,6 +308,9 @@ public final class RegistryTest {
     // The publication policy reports an outage as an annotation, so its verdict stays satisfied.
     changes.put("satisfied-with-partial-evidence", none.deepCopy().put("evidenceStatus", "partial")
         .set("annotations", JSON.createArrayNode().add(outage)));
+    // A policy without that annotation still must not publish on incomplete evidence.
+    for (String evidence : List.of("partial", "unavailable", "future"))
+      changes.put("satisfied-with-only-" + evidence + "-evidence", none.deepCopy().put("evidenceStatus", evidence));
     changes.forEach((name, change) ->
         guards.add(new Guard(name, purl, purl, purl, change, "terminal", "review")));
     guards.add(new Guard("violated-without-violation", purl, purl, purl,

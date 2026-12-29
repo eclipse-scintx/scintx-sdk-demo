@@ -28,7 +28,7 @@ The gateway evaluates OSV and OSS Index results against its [policy](../../../po
 | `violated` | At least one violation rule matched. | Deny (`deny`) |
 | `undetermined` | No violation matched and at least one could not be evaluated. | Review (`review`) |
 
-The registry also sends to review any verdict it doesn't recognize, and any `satisfied` report that contradicts itself by listing a violation or an unresolved rule or by recording a failed evaluation.
+The registry also sends to review any verdict it doesn't recognize, and any `satisfied` report that contradicts itself by listing a violation or an unresolved rule or by recording a failed evaluation. It also reviews a `satisfied` package if the `evidenceStatus` is not `complete`, because a provider that did not finish may know about a problem.
 
 ### Optional annotation rules
 

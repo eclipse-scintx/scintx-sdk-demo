@@ -1,6 +1,7 @@
 // Copyright (c) 2026 Contributors to the Eclipse Foundation
 // SPDX-License-Identifier: EPL-2.0
 import org.eclipse.scintx.sdk.Policy.EvaluationStatus;
+import org.eclipse.scintx.sdk.Policy.EvidenceStatus;
 import org.eclipse.scintx.sdk.Policy.PolicyReport;
 import org.eclipse.scintx.sdk.Policy.PolicyVerdict;
 import org.eclipse.scintx.sdk.Policy.TriggeredRule;
@@ -100,6 +101,10 @@ final class DecisionMapping {
           Stream.concat(report.violations().stream().map(TriggeredRule::id), report.unresolvedRules().stream())
               .findFirst().orElse(null),
           "The policy report contradicts its satisfied verdict. OpenJavaesque reviews these packages.");
+    // A policy may not say that a provider is missing, so the evidence status decides.
+    if (byVerdict == Decision.PUBLISH && report.evidenceStatus() != EvidenceStatus.COMPLETE)
+      return new Result(byVerdict, Decision.REVIEW, Basis.VERDICT, null,
+          "The policy is satisfied, but its evidence is incomplete. OpenJavaesque reviews these packages.");
     if (onlyBaselineOutage(report))
       return new Result(byVerdict, Decision.REVIEW, Basis.BASELINE_EXCEPTION, "provider-run-incomplete",
           "The only violation is an incomplete provider run. OpenJavaesque reviews these packages.");
