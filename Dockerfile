@@ -1,6 +1,16 @@
 # SPDX-License-Identifier: EPL-2.0
-# Compose supplies pinned SDK sources unless a developer selects local inputs.
 ARG SDK_INPUT=source
+
+# Fetch pinned sources here so the same build works with Docker and Podman.
+# compose.sources.yaml can replace these stages with local directories.
+FROM scratch AS sdk
+ADD https://github.com/eclipse-scintx/scintx-sdk-java.git#25bc31d98a389127d2558e27cd1ae684167f1f24 /
+FROM scratch AS m2
+ADD https://github.com/eclipse-scintx/scintx.git#e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c /
+FROM scratch AS python-sdk
+ADD https://github.com/eclipse-scintx/scintx-sdk-python.git#a71ecdcec1eb59a183b2b15d8abaae038af14206 /
+FROM scratch AS fixtures
+COPY --from=python-sdk /tests /
 
 FROM python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS providers
 COPY --from=fixtures reference/provider_fixtures.py /reference/tests/reference/
@@ -30,46 +40,6 @@ COPY ui/openjavaesque/ ./
 USER 10001
 ENTRYPOINT ["java","-cp","/app/sdk.jar:/app","Registry"]
 
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node-source
-WORKDIR /sdk
-COPY --from=sdk package*.json ./
-RUN --mount=type=cache,target=/root/.npm npm ci
-COPY --from=sdk tsconfig.json README.md LICENSE NOTICE.md ./
-COPY --from=sdk src ./src
-RUN mkdir /packages && npm pack --pack-destination /packages
-FROM scratch AS node-package
-COPY --from=sdk /*.tgz /packages/
-FROM node-${SDK_INPUT} AS node-sdk
-FROM node:22-bookworm-slim@sha256:bb1bfa8eeb0ecbb463fc52f1b689d147b73f53cc57ab6cf0d22eb27504e27070 AS node
-WORKDIR /app
-COPY --from=node-sdk /packages/ /tmp/
-RUN npm install --offline --no-audit --no-fund /tmp/*.tgz && mkdir /data && chown node /data
-COPY backends/typescript/m2/*.mjs ./
-COPY scripts/npm-publish-sample.mjs ./
-COPY samples/outcomes.json samples/scintx-demo-*.tgz ./samples/
-COPY ui/m2/registry.html ui/m2/activity.mjs ui/m2/catalog.mjs ui/m2/registry.css ./
-USER node
-CMD ["node","server.mjs"]
-
-FROM python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python-source
-WORKDIR /sdk
-COPY --from=sdk pyproject.toml README.md LICENSE NOTICE.md ./
-COPY --from=sdk src ./src
-RUN pip wheel --no-deps --wheel-dir /packages .
-FROM scratch AS python-package
-COPY --from=sdk /*.whl /packages/
-FROM python-${SDK_INPUT} AS python-sdk
-FROM python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS python
-WORKDIR /app
-COPY --from=python-sdk /packages/ /packages/
-COPY backends/python/m2/requirements.txt .
-RUN pip install --no-cache-dir -r requirements.txt /packages/*.whl && mkdir /data && chown 10001 /data
-COPY backends/python/m2/*.py ./
-COPY samples/outcomes.json samples/scintx-demo-*.tgz ./samples/
-COPY ui/m2/registry.html ui/m2/activity.mjs ui/m2/catalog.mjs ui/m2/registry.css ./
-USER 10001
-CMD ["python","server.py"]
-
 # These targets only run in the optional tests profile.
 FROM java AS test-java
 COPY --from=sdk tests/fixtures/m2 /fixtures
@@ -79,21 +49,11 @@ COPY backends/java/m2/RegistryTest.java backends/java/m2/DecisionTest.java ./
 RUN javac -encoding UTF-8 -cp sdk.jar:. -d /tmp RegistryTest.java DecisionTest.java
 ENTRYPOINT ["java","-cp","sdk.jar:.:/tmp","RegistryTest","/fixtures","/tmp/jobs","samples/conformance-actions.json","policies/package-publication.yaml"]
 
-FROM node AS test-node
-COPY --from=sdk tests/fixtures/m2 fixtures/m2/
-COPY samples/conformance-actions.json .
-COPY backends/typescript/m2/upload.mjs backends/typescript/m2/
-COPY tests/upload.test.mjs tests/
-CMD ["node","--test","server.test.mjs","tests/upload.test.mjs"]
-
-FROM python AS test-python
-USER root
+FROM python:3.13.18-slim-bookworm@sha256:f0fa218d5b06f9b9235024fa061cde2cb141f726de52134471053d2d9b5324a3 AS test-samples
+WORKDIR /app
 RUN pip install --no-cache-dir pytest==9.2.0
-COPY --from=sdk tests/fixtures/m2 /fixtures
-ENV SCINTX_CONFORMANCE_DIR=/fixtures
 COPY samples/ samples/
 COPY scripts/seed-catalog.py scripts/
 COPY tests/test_*.py tests/official_reference.py tests/
-COPY backends/python/m2/ backends/python/m2/
 USER 10001
-CMD ["python","-B","-m","pytest","-p","no:cacheprovider","-q","tests","backends/python/m2/test_registry.py"]
+CMD ["python","-B","-m","pytest","-p","no:cacheprovider","-q","tests"]

@@ -2,24 +2,33 @@
 
 ## Start the apps
 
-Use Docker Desktop or Docker Engine with the current Docker Compose plugin. Run this command from the demo repository root.
+Use Docker or [Podman](../README.md#start-the-demo). Run this command from the demo repository root. With Podman, type `podman compose` instead.
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-The first build downloads the [pinned sources](#matching-source-revisions), images and dependencies. Check progress with `docker compose ps`. Once all six services are healthy, open a registry on the same machine.
+The first build downloads the [pinned sources](#matching-source-revisions), images and dependencies. Check progress with `docker compose ps`. Once every service is healthy, open the registry on the same machine.
 
-| Service | Default address | Integration |
+| Service | Default address | Purpose |
 | --- | --- | --- |
 | OpenJavaesque | [localhost:8081](http://localhost:8081/) | Java SDK assessments and a publication worker |
-| The Node Lode | [localhost:8082](http://localhost:8082/) | Node host with the TypeScript SDK |
-| The Pip Stop | [localhost:8083](http://localhost:8083/) | Python upload handler and worker |
 | Gateway | [localhost:8080/readyz](http://localhost:8080/readyz) | Readiness check |
 
-Keep the demo on localhost. Anyone with access can submit packages without signing in. [Check a package in OpenJavaesque](RUNBOOK.md#check-a-package-in-openjavaesque), [follow a package through review](RUNBOOK.md#follow-a-package-through-review) or [submit a job with curl](#registry-http-api).
+Keep the demo on localhost. Anyone with access can submit packages without signing in. [Check a package in OpenJavaesque](RUNBOOK.md#check-a-package-in-openjavaesque) or [submit a job with curl](#registry-http-api).
 
-Compare the starter scans with the [expected output](EXPECTED-OUTPUT.md). Run `docker compose down` to stop the demo and keep its saved jobs.
+Run `docker compose down` to stop the demo and keep its saved jobs.
+
+### Live and replay modes
+
+`SCINTX_PROVIDERS` selects one of two Compose files. Any other value stops Compose with a missing file error.
+
+| Value | Compose file | Where the gateway looks up packages |
+| --- | --- | --- |
+| `live` (default) | [compose.live.yaml](../compose.live.yaml) | The public OSV API, plus OSS Index if you set a token |
+| `replay` | [compose.replay.yaml](../compose.replay.yaml) | The local [replay service](../scripts/serve-fixtures.py) |
+
+The modes use separate projects, `openjavaesque-live` and `openjavaesque-replay`, with their own volumes. Use the same value for every Compose command. The [starter samples](../samples/README.md) differ too. Live samples are real packages and accept whatever the providers report. Replay samples must match their [expected output](EXPECTED-OUTPUT.md).
 
 ### Settings
 
@@ -27,18 +36,20 @@ The defaults work without an environment file. To change them, copy [.env.exampl
 
 | Variable | Purpose |
 | --- | --- |
-| `JAVA_PORT`, `TYPESCRIPT_PORT`, `PYTHON_PORT`, `GATEWAY_PORT` | Change the localhost ports. |
+| `SCINTX_PROVIDERS` | Choose `live` or `replay` [provider lookups](#live-and-replay-modes). |
+| `SCINTX_OSSINDEX_TOKEN`, `SCINTX_OSSINDEX_USERNAME` | Credentials for OSS Index in live mode. The gateway skips OSS Index without a token. |
+| `JAVA_PORT`, `GATEWAY_PORT` | Change the localhost ports. |
 | `SCINTX_SEED_SAMPLES` | Set to `0` before the first run for empty catalogs. Existing volumes retain saved jobs. |
 | `SCINTX_TOKEN` | Optional test token for gateway calls. Use only disposable credentials on the demo's HTTP network. |
 
 ## Registry HTTP API
 
-The browser sends requests to the registry. Gateway credentials stay on the server. Try these examples against The Node Lode, or use port 8081 for Java or 8083 for Python.
+The browser sends requests to the registry. Gateway credentials stay on the server.
 
 ```sh
-registry=http://localhost:8082
+registry=http://localhost:8081
 curl -sS -H 'Content-Type: application/json' \
-  -d '{"purl":"pkg:npm/scintx-demo-review@1.0.0"}' "$registry/jobs"
+  -d '{"purl":"pkg:maven/com.google.code.gson/gson@2.8.5"}' "$registry/jobs"
 curl -sS -H 'Content-Type: application/json' \
   -d '{"digest":{"algorithm":"sha256","value":"2cf24dba5fb0a30e26e83b2ac5b9e29e1b161e5c1fa7425e73043362938b9824"}}' "$registry/jobs"
 curl -sS -F 'content=@samples/scintx-demo-review-1.0.0.tgz' "$registry/jobs"
@@ -54,10 +65,10 @@ The form accepts SHA-256, SHA-384 and SHA-512 with or without the algorithm pref
 | `GET /api/examples` | Look up starter job IDs. |
 | `GET /packages` | List published releases. |
 | `GET /api/registry` | Read the language, name and monitoring mode. |
-| `GET /api/registry-source` | Read the source behind the code excerpts. Node also serves `/api/plugin-source`. Java also serves `/api/gateway-source`, `/api/decision-source` and `/api/policy-source`. |
-| `POST /api/reset-submissions` | Send `{"confirm":true}` to clear manual jobs in this registry. Starter jobs, other registries and gateway records remain. |
+| `GET /api/registry-source` | Read the source behind the code excerpts. See also `/api/gateway-source`, `/api/decision-source` and `/api/policy-source`. |
+| `POST /api/reset-submissions` | Send `{"confirm":true}` to clear manual jobs. Starter jobs and gateway records remain. |
 
-OpenJavaesque adds three routes for the Java SDK demo.
+These routes support the Java SDK demo.
 
 | Route | Result |
 | --- | --- |
@@ -67,7 +78,7 @@ OpenJavaesque adds three routes for the Java SDK demo.
 
 ## Gateway operations
 
-The registry calls the gateway through its [SDK](RUNBOOK.md#sdk-calls-by-language). The registry job's `submissionId` identifies the corresponding gateway submission.
+The registry calls the gateway through its [SDK](RUNBOOK.md#java-sdk-calls). The registry job's `submissionId` identifies the corresponding gateway submission.
 
 | Gateway route | Purpose |
 | --- | --- |
@@ -86,9 +97,9 @@ The registry saves the ID from the receipt before polling. A `Location` header c
 
 ## Gateway policy report
 
-The default demo uses one policy, [`package-publication`](../policies/package-publication.yaml). The gateway reads the file for evaluation and OpenJavaesque reads it for display. Change the `version` with each edit and run `docker compose restart gateway java`. Saved jobs keep their original reports. OpenJavaesque cannot detect edits made without a version change.
+The demo uses one policy, [`package-publication`](../policies/package-publication.yaml). The gateway reads the file for evaluation and OpenJavaesque reads it for display. Change the `version` with each edit and run `docker compose restart gateway java`. Saved jobs keep their original reports. OpenJavaesque cannot detect edits made without a version change.
 
-| Rule | Type | Matches when | Example |
+| Rule | Type | Matches when | Replay example |
 | --- | --- | --- | --- |
 | `known-malware` | Violation | The malware check has any finding | `brass-indent@1.2.0` |
 | `critical-vulnerability` | Violation | A vulnerability is critical and has no accepted exception | `atlas-export@3.2.0` |
@@ -99,25 +110,20 @@ The default demo uses one policy, [`package-publication`](../policies/package-pu
 
 A matching violation makes the verdict `violated`. If none match but one cannot be evaluated, the verdict is `undetermined`. Otherwise it is `satisfied`. Annotations never change the verdict. The [Eclipse M2 setup](OFFICIAL.md) uses the gateway's `baseline-security` policy, where an incomplete provider run is a violation.
 
-Each registry turns the gateway's report into its own publication action. Conflicting reports produce an error and keep the release private. OpenJavaesque [maps the verdict](../backends/java/m2/README.md#from-verdict-to-decision) to Publish, Review or Deny. It also reviews a `satisfied` package when the report includes `needs-review` or `provider-run-incomplete`. In The Node Lode and The Pip Stop, the following rules apply in order.
+Conflicting reports produce an error and keep the release private. A `satisfied` report that also lists a violation or an unresolved rule, or whose evaluation failed, contradicts itself, so it goes to review. OpenJavaesque [maps the verdict](../backends/java/m2/README.md#from-verdict-to-decision) to Publish, Review or Deny. It also reviews a `satisfied` package when the evidence is incomplete or the report includes `needs-review` or `provider-run-incomplete`.
 
-1. **Deny** if the verdict is `violated` and any violation differs from `provider-run-incomplete`.
-2. **Defer** if the verdict is not `satisfied` or the evidence is incomplete.
-3. **Review** if `needs-review` appears in the annotations.
-4. **Publish** the remaining releases in the catalog.
-
-Both setups replay the [same Eclipse examples](OFFICIAL.md#follow-a-decision). The default [replay service](../scripts/serve-fixtures.py) also supports [additional sample inputs](../samples/README.md).
+Replay mode and the Eclipse setup use the [same Eclipse examples](OFFICIAL.md#follow-a-decision). The [replay service](../scripts/serve-fixtures.py) also supports [additional sample inputs](../samples/README.md).
 
 ## Before a production rollout
 
-These registries are samples. They show how to call SCINTX and act on its verdict, and they leave out the following work.
+OpenJavaesque is a sample. It shows how to call SCINTX and act on its verdict, and it leaves out the following work.
 
 | Area | In the demo | Before production |
 | --- | --- | --- |
 | Access | Anyone who can reach a registry can submit, read every job and reset manual submissions. | Add sign-in and roles for publishers, reviewers and operators. A gateway token protects gateway calls only. Use HTTPS for them. |
 | Storage and workers | One process keeps jobs on a local volume and runs one worker. | Use durable shared storage with backups. Let several workers claim jobs safely, and test restarts and storage failures. |
 | Lost receipts | The job stays private and nobody is notified. | Alert an operator and decide who may submit again, because the gateway may already have accepted the package. |
-| Providers | OSV and OSS Index responses are recorded, with no accounts or limits. | Supply real credentials through a secret store. Plan for quotas, rate limits and outages, and check coverage for each ecosystem. |
+| Providers | OSV runs without an account. OSS Index credentials come from `.env`. A package that OSV doesn't know looks the same as a clean one. | Supply credentials through a secret store. Confirm that each package exists. Plan for quotas, rate limits and outages, and check coverage for each ecosystem. |
 | Files and digests | Neither provider can check them, so they never become public. | Add a provider that can assess file contents, or require a package URL and verify that it matches the uploaded file. |
 | Review and appeal | Review keeps a package private. No one can approve it or appeal a denial. | Add a review queue, record who decided and why, and give publishers a way to appeal. |
 | New findings | A package is checked once, before publication. | Check published packages again on a schedule and when advisories change. Decide when to warn, quarantine or remove. |
@@ -129,27 +135,32 @@ Apply the same visibility rules to uploads, metadata, downloads and administrato
 
 ## Matching source revisions
 
-[Compose](../compose.m2.yaml) fetches these sources for the default demo.
+The [Compose file](../compose.m2.yaml) pins the gateway. The [Dockerfile](../Dockerfile) pins the other sources. Only replay mode uses the reference recordings and the Python SDK, which supplies test fixtures.
 
 | Project | Branch | Commit |
 | --- | --- | --- |
 | `scintx` gateway | `milestone-2` | [`85295b530595ea0a29cadc881dedf07c87cadb13`](https://github.com/eclipse-scintx/scintx/tree/85295b530595ea0a29cadc881dedf07c87cadb13) |
 | `scintx` reference recordings | `milestone-2` | [`e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c`](https://github.com/eclipse-scintx/scintx/tree/e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c) |
 | `scintx-sdk-java` | `main` | [`25bc31d98a389127d2558e27cd1ae684167f1f24`](https://github.com/eclipse-scintx/scintx-sdk-java/tree/25bc31d98a389127d2558e27cd1ae684167f1f24) |
-| `scintx-sdk-typescript` | `main` | [`8a269cdd78470a596778eb13408bc50078201b3e`](https://github.com/eclipse-scintx/scintx-sdk-typescript/tree/8a269cdd78470a596778eb13408bc50078201b3e) |
 | `scintx-sdk-python` | `main` | [`a71ecdcec1eb59a183b2b15d8abaae038af14206`](https://github.com/eclipse-scintx/scintx-sdk-python/tree/a71ecdcec1eb59a183b2b15d8abaae038af14206) |
 
-The three `0.0.1` SDKs and the default gateway share the same `scintx.openapi.json` SHA-256 of `7148dc526480f114d10d01e1edd6a6c540beff80b2796f1135f50abb9010219a`.
+The `0.0.1` Java SDK and the default gateway share the same `scintx.openapi.json` SHA-256 of `7148dc526480f114d10d01e1edd6a6c540beff80b2796f1135f50abb9010219a`.
 
 ### Use local sources for development
 
-Override only the sources you need. Rebuild after editing files. Restarting a container keeps the installed SDK.
+`SCINTX_GATEWAY_DIR` works with the usual commands. For the Java SDK, add [compose.sources.yaml](../compose.sources.yaml), which needs Docker with BuildKit. Rebuild after editing files.
+
+```sh
+docker compose -f compose.yaml -f compose.sources.yaml up --build -d --wait
+```
+
+Restarting a container keeps the installed SDK.
 
 | Variable | Local directory |
 | --- | --- |
 | `SCINTX_GATEWAY_DIR` | Gateway checkout for the default demo |
-| `SCINTX_CORE_DIR` | Eclipse M2 checkout with the reference recordings. Optional for the default demo and required for the [Eclipse stack](OFFICIAL.md). |
-| `SCINTX_JAVA_SDK_DIR`, `SCINTX_NODE_SDK_DIR`, `SCINTX_PYTHON_SDK_DIR` | Corresponding SDK checkout |
-| `SCINTX_FIXTURES_DIR` | Python SDK `tests` directory with `reference/provider_fixtures.py` and `fixtures/m2/provider-exchanges.json` |
+| `SCINTX_CORE_DIR` | Eclipse M2 checkout for the [Eclipse stack](OFFICIAL.md) |
+| `SCINTX_JAVA_SDK_DIR` | Java SDK checkout |
+| `SCINTX_FIXTURES_DIR` | Python SDK `tests` directory for the [integration suite](../CONTRIBUTING.md#integration-suite) |
 
-To run prebuilt packages, set `SDK_INPUT=package` and point the three SDK directories at folders containing one matching `*-all.jar`, `*.tgz` or `*.whl` respectively. Use source checkouts for the [test images](TESTING.md).
+To run a prebuilt package, set `SDK_INPUT=package` and point `SCINTX_JAVA_SDK_DIR` at a folder containing one `*-all.jar`. Use source checkouts for the [test images](TESTING.md).

@@ -1,10 +1,10 @@
 # Expected output
 
-Use this page to compare your run of the [default demo](M2-REFERENCE.md#start-the-apps) with a known result. The verdicts, evidence, rules and decisions should match exactly. IDs, times and durations will differ.
+Use this page to compare a run in [replay mode](M2-REFERENCE.md#live-and-replay-modes) with a known result. Live results change with the advisories. The verdicts, evidence, rules and decisions should match exactly. IDs, times and durations will differ.
 
 ## Check that the demo started
 
-`docker compose ps` lists six healthy services (`gateway`, `java`, `node`, `providers`, `python` and `sample-catalog`). Each registry starts with eight scans and lists three packages.
+`docker compose ps` lists four healthy services (`gateway`, `java`, `providers` and `sample-catalog`). The registry starts with eight scans and lists three packages.
 
 ## OpenJavaesque results
 
@@ -44,7 +44,3 @@ The two decisions in bold differ from the verdict alone. OpenJavaesque [chooses 
 | `visible` | `false` | Registry |
 
 The job survives a restart. The [integration suite](../CONTRIBUTING.md#integration-suite) compares this file with a new scan.
-
-## The other registries
-
-The Node Lode and The Pip Stop also start with eight scans each. The [sample catalog](../samples/catalog.json) lists the expected `status` and `action` for all 24. Those two registries [defer](M2-REFERENCE.md#gateway-policy-report) what OpenJavaesque reviews for missing evidence.

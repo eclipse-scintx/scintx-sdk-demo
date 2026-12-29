@@ -1,0 +1,45 @@
+{
+  "referenceMode": "live",
+  "samples": [
+    {
+      "key": "gson-2.8.5",
+      "label": "High severity",
+      "purl": "pkg:maven/com.google.code.gson/gson@2.8.5"
+    },
+    {
+      "key": "gson-2.13.2",
+      "label": "Newer release",
+      "purl": "pkg:maven/com.google.code.gson/gson@2.13.2"
+    },
+    {
+      "key": "commons-lang3-3.12.0",
+      "label": "Moderate severity",
+      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.12.0"
+    },
+    {
+      "key": "commons-lang3-3.20.0",
+      "label": "Newer release",
+      "purl": "pkg:maven/org.apache.commons/commons-lang3@3.20.0"
+    },
+    {
+      "key": "log4j-core-2.14.1",
+      "label": "Log4Shell",
+      "purl": "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"
+    },
+    {
+      "key": "commons-text-1.9",
+      "label": "Text4Shell",
+      "purl": "pkg:maven/org.apache.commons/commons-text@1.9"
+    },
+    {
+      "key": "flatmap-stream-0.1.1",
+      "label": "Known malware",
+      "purl": "pkg:npm/flatmap-stream@0.1.1"
+    },
+    {
+      "key": "java-archive-upload",
+      "label": "OpenJavaesque package archive",
+      "file": "openjavaesque-demo-0.0.1.jar"
+    }
+  ]
+}

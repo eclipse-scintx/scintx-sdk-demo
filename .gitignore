@@ -12,5 +12,4 @@ __pycache__/
 .reference/
 coverage/
 *.tgz
-!/samples/node-lode-demo-0.0.1.tgz
 !/samples/scintx-demo-*-1.0.0.tgz

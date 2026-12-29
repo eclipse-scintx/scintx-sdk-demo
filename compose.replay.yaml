@@ -1,0 +1,31 @@
+# SPDX-License-Identifier: EPL-2.0
+# Answer provider requests from saved responses. Nothing leaves the Compose network.
+services:
+  providers:
+    build:
+      context: .
+      target: providers
+    networks: [client]
+    user: "10001:10001"
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+    command: [python, -I, -B, /app/serve-fixtures.py]
+    read_only: true
+    volumes:
+      - ./scripts/serve-fixtures.py:/app/serve-fixtures.py:ro
+      - ./samples/provider-exchanges.json:/app/exchanges.json:ro
+    healthcheck:
+      interval: 3s
+      timeout: 3s
+      retries: 20
+      start_period: 5s
+      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/readyz', timeout=2).read()"]
+
+  gateway:
+    depends_on:
+      providers: {condition: service_healthy}
+    environment:
+      SCINTX_OSV_BASE_URL: http://providers:8081
+      SCINTX_OSSINDEX_BASE_URL: http://providers:8081
+      SCINTX_OSSINDEX_USERNAME: reference
+      SCINTX_OSSINDEX_TOKEN: synthetic-fixture

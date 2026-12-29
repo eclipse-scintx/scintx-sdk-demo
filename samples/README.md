@@ -2,9 +2,7 @@
 
 ## Try a publication outcome
 
-[Start the registries](../docs/M2-REFERENCE.md#start-the-apps). Choose **Custom input** in OpenJavaesque or **Admin** and **New submission** in The Node Lode and The Pip Stop. Enter a PURL from the table under **Package URL** and submit it for publication.
-
-The default demo uses synthetic packages and recorded findings. You can download all the sample archives here, including those the registries keep private.
+The packages below are synthetic, so they only work in [replay mode](../docs/M2-REFERENCE.md#live-and-replay-modes). Choose **Custom input**, enter a PURL from the table under **Package URL** and submit it for publication.
 
 OpenJavaesque has no `defer` action. It reviews every package that these tables mark as deferred.
 
@@ -17,7 +15,7 @@ OpenJavaesque has no `defer` action. It reviews every package that these tables 
 
 Open the new scan to compare the provider results. Both providers return no findings in the allow example. The review example has a high-severity OSS Index finding. The deny example has a critical OSV finding. In the defer example, OSV finishes but OSS Index returns an authentication error.
 
-You can also upload the matching archive or submit its SHA-256 as a digest. The Node Lode and The Pip Stop defer all of them, and OpenJavaesque reviews them. The providers need a package URL, and the gateway doesn't look one up from a filename or hash.
+You can also upload the matching archive or submit its SHA-256 as a digest. OpenJavaesque reviews all of them. The providers need a package URL, and the gateway doesn't look one up from a filename or hash.
 
 | Archive | SHA-256 |
 | --- | --- |
@@ -28,27 +26,27 @@ You can also upload the matching archive or submit its SHA-256 as a digest. The 
 
 The [sample manifest](outcomes.json) also lists SHA-384 and SHA-512 values. The [archive builder](build_outcomes.py) contains the source for all four npm packages.
 
-## Scans included with each registry
+## Starter scans
 
-**Packages** shows the three published starter packages. **Admin**, or **Submissions** in OpenJavaesque, shows all eight starter scans, including private ones. Manual submissions appear in the same list.
+**Submissions** shows all eight starter scans, including private ones. Your own submissions appear in the same list.
 
-| Registry | Example scan | What to inspect |
-| --- | --- | --- |
-| OpenJavaesque | Canopy Outline | The registry publishes despite a low-severity OSV finding. |
-| OpenJavaesque | Folio Preview | The verdict is `satisfied`. The registry holds the package for review because of `needs-review`. |
-| OpenJavaesque | Glyph Bridge | OSS Index fails authentication. The registry acts on `provider-run-incomplete` even though the policy is satisfied. |
-| OpenJavaesque | Atlas Export 3.1.0 and 3.2.0 | OSS Index reports the same critical finding for both. The [policy](../policies/package-publication.yaml) accepts it for 3.1.0 only, so the registry publishes 3.1.0 and denies 3.2.0. |
-| OpenJavaesque | Brass Indent | OSV reports a critical malware finding in the package. The registry denies publication. |
-| The Node Lode | Lode Route Table | OSS Index reports high- and medium-severity findings. The package goes into review. |
-| The Node Lode | Lode Schema Lens | Both provider calls fail. The registry defers publication. |
-| The Pip Stop | Tallyfinch Schema | A medium OSS Index finding and a failed OSV check produce partial evidence and a deferral. |
-| The Pip Stop | Pip Stop wheel SHA-512 | The report retains the supplied hash and records unsupported input. |
+In live mode, the [starter list](live.json) holds seven real packages and one archive. The registry records whatever the providers report. The list covers clean, moderate, high and critical versions, plus a package reported as malware.
 
-Open **JSON** in OpenJavaesque or **Provider Report** in the other registries to see the normalized checks, errors and findings. The current adapters return `null` for `providerVerdict`. The gateway evaluates the findings and reports a separate `policyVerdict`. All 24 inputs are listed in the [seed manifest](catalog.json).
+In replay mode, the [seed manifest](catalog.json) lists synthetic packages with fixed results.
+
+| Example scan | What to inspect |
+| --- | --- |
+| Canopy Outline | The registry publishes despite a low-severity OSV finding. |
+| Folio Preview | The verdict is `satisfied`. The registry holds the package for review because of `needs-review`. |
+| Glyph Bridge | OSS Index fails authentication. The registry acts on `provider-run-incomplete` even though the policy is satisfied. |
+| Atlas Export 3.1.0 and 3.2.0 | OSS Index reports the same critical finding for both. The [policy](../policies/package-publication.yaml) accepts it for 3.1.0 only, so the registry publishes 3.1.0 and denies 3.2.0. |
+| Brass Indent | OSV reports a critical malware finding in the package. The registry denies publication. |
+
+Open **JSON** to see the normalized checks, errors and findings. The current adapters return `null` for `providerVerdict`. The gateway evaluates the findings and reports a separate `policyVerdict`.
 
 ## Other package URLs
 
-All three registries accept the following PURLs in the default demo. They also accept the [three Eclipse M2 examples](../docs/OFFICIAL.md#follow-a-decision) and use the same provider responses for them in both setups.
+Replay mode also has responses for the following PURLs and the [Eclipse M2 examples](../docs/OFFICIAL.md#follow-a-decision).
 
 | Package URL | Gateway status | Registry action | What to show |
 | --- | --- | --- | --- |
@@ -57,34 +55,12 @@ All three registries accept the following PURLs in the default demo. They also a
 | `pkg:npm/oss-http401@1.0.0` | partial | defer | OSV returns a result, while OSS Index returns an authentication error. |
 | `pkg:npm/osv-http500-oss-http500@1.0.0` | failed | defer | Both providers return errors. |
 
-## Other uploads and digests
+## Upload a file
 
-Upload any of these files or paste its digest below. The registry saves the evidence and keeps the job private.
-
-| File | Contents | Size |
-| --- | --- | ---: |
-| [OpenJavaesque package](openjavaesque-demo-0.0.1.jar) | JAR with Maven coordinates and a properties file | 669 bytes |
-| [Node Lode package](node-lode-demo-0.0.1.tgz) | Private npm package with a JSON data file | 224 bytes |
-| [Pip Stop wheel](pip_stop_demo-0.0.1-py3-none-any.whl) | Pure-Python wheel with no dependencies | 1,271 bytes |
-
-### Verify the sample files
-
-Run `docker compose run --build --rm test-python` from the demo root. The test [rebuilds the archives](build_catalog.py) in a temporary directory and compares the bytes and [catalog](catalog.json) digests. It never installs the sample packages.
-
-**OpenJavaesque JAR · SHA-256**
+Upload the [OpenJavaesque package](openjavaesque-demo-0.0.1.jar), a 669-byte JAR with Maven coordinates and a properties file, or paste its digest below. This works in both modes. Neither provider scans files, so the registry saves the evidence and keeps the job private.
 
 ```text
 sha256:c9b95c9bb48fdf9e8215edf01180bb0db34f35b12c17ba4b62d01a1770e71df6
 ```
 
-**Node Lode package · SHA-384**
-
-```text
-sha384:a8be1cef4020975600fc2a0cfddc22c966a0e66101f5f5e6a141370c4e0e2d5504f7865344c69b88c879f0648ed33b77
-```
-
-**Pip Stop wheel · SHA-512**
-
-```text
-sha512:81a4e5b75bbbc293e31ff2e0b4b176f5324e830bcdb1829c6d90a648511ddcf01772dd4e0e5c98a629ae7f305552f3e0992c94e3beef7f77421b7f01b76bf18a
-```
+Run `docker compose run --build --rm test-samples` from the demo root to verify the sample files. The test [rebuilds the archive](build_catalog.py) in a temporary directory and compares the bytes.

@@ -4,7 +4,7 @@
 import assert from "node:assert/strict"
 import {test} from "node:test"
 import {answers, inspector, sdkStep, strategyPicker} from "../ui/openjavaesque/source.mjs"
-import {panel, playback, policyPage, samples, submissions} from "../ui/openjavaesque/views.mjs"
+import {outcome, panel, playback, policyPage, samples, setLive, submissions} from "../ui/openjavaesque/views.mjs"
 
 const purl = "pkg:npm/lodash@4.17.20"
 const plain = html => html.replace(/<[^>]*>/g, "")
@@ -127,4 +127,22 @@ test("launch choices distinguish new checks, saved publication and ID-bound read
     assert.ok(result.includes(`value="${strategy}" selected`))
     assert.equal(result.match(/used here/g).length, 1)
   }
+})
+
+test("live results explain missing providers and never call an unknown package safe", t => {
+  setLive(true)
+  t.after(() => setLive(false))
+  const check = (row, findings = []) => ({purl, strategy: "evaluate_sync",
+    gatewayEvidenceStatus: "complete", gatewayPolicyVerdict: "satisfied",
+    decision: {action: "allow", byVerdict: "allow", basis: "verdict"},
+    policyReport: {policyVerdict: "satisfied", policy: {id: "package-publication", version: "1.0.0"}},
+    snapshot: {}, evidence: [{provider: "osv", capability: "threats", check: "malware", status: "evaluated", findings, ...row}],
+    providers: [{slug: "osv", selected: true}, {slug: "ossindex", selected: false, reasons: ["provider_not_registered"]}]})
+  const clean = plain(outcome(check()))
+  assert.match(clean, /package it doesn’t know/)
+  assert.match(clean, /OSS Index\s+Not configured/)
+  assert.doesNotMatch(clean, /recorded|synthetic|replay/i)
+  assert.match(plain(panel(check(), "providers")), /no token for this provider/)
+  assert.match(plain(outcome(check({}, [{id: "GHSA-1", severity: "high"}]))), /live providers/)
+  assert.match(plain(outcome(check({status: "errored", error: {message: "HTTP 401"}}))), /rejected the gateway’s credentials/)
 })

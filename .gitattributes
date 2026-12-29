@@ -2,4 +2,3 @@
 *.png binary
 *.jar binary
 samples/*.tgz binary
-samples/*.whl binary

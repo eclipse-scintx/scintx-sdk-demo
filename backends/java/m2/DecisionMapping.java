@@ -1,11 +1,14 @@
 // Copyright (c) 2026 Contributors to the Eclipse Foundation
 // SPDX-License-Identifier: EPL-2.0
+import org.eclipse.scintx.sdk.Policy.EvaluationStatus;
+import org.eclipse.scintx.sdk.Policy.EvidenceStatus;
 import org.eclipse.scintx.sdk.Policy.PolicyReport;
 import org.eclipse.scintx.sdk.Policy.PolicyVerdict;
 import org.eclipse.scintx.sdk.Policy.TriggeredRule;
 import java.util.List;
 import java.util.Optional;
 import java.util.stream.Collectors;
+import java.util.stream.Stream;
 
 /**
  * Turns the gateway's policy verdict into this registry's decision.
@@ -78,6 +81,13 @@ final class DecisionMapping {
         && report.violations().stream().allMatch(rule -> rule.id().equals("provider-run-incomplete"));
   }
 
+  /** A satisfied verdict rules out violations, unresolved rules and a failed evaluation. */
+  static boolean contradictsSatisfied(PolicyReport report) {
+    return report.policyVerdict() == PolicyVerdict.SATISFIED
+        && (!report.violations().isEmpty() || !report.unresolvedRules().isEmpty()
+            || report.evaluationStatus() == EvaluationStatus.FAILED);
+  }
+
   static Result decide(PolicyReport report) {
     var byVerdict = byVerdict(report.policyVerdict());
     var note = annotationToReview(report);
@@ -86,6 +96,15 @@ final class DecisionMapping {
       return new Result(byVerdict, Decision.REVIEW, Basis.ANNOTATION, id,
           "The policy is satisfied. OpenJavaesque chooses to review packages annotated " + id + ".");
     }
+    if (contradictsSatisfied(report))
+      return new Result(byVerdict, Decision.REVIEW, Basis.VERDICT,
+          Stream.concat(report.violations().stream().map(TriggeredRule::id), report.unresolvedRules().stream())
+              .findFirst().orElse(null),
+          "The policy report contradicts its satisfied verdict. OpenJavaesque reviews these packages.");
+    // A policy may not say that a provider is missing, so the evidence status decides.
+    if (byVerdict == Decision.PUBLISH && report.evidenceStatus() != EvidenceStatus.COMPLETE)
+      return new Result(byVerdict, Decision.REVIEW, Basis.VERDICT, null,
+          "The policy is satisfied, but its evidence is incomplete. OpenJavaesque reviews these packages.");
     if (onlyBaselineOutage(report))
       return new Result(byVerdict, Decision.REVIEW, Basis.BASELINE_EXCEPTION, "provider-run-incomplete",
           "The only violation is an incomplete provider run. OpenJavaesque reviews these packages.");

@@ -31,7 +31,7 @@
   <main class="shell" data-demo="simple"><p role="status">Opening the registry…</p></main>
   <footer class="shell">
     <button class="quiet signature" id="about" aria-haspopup="dialog">About this demo</button>
-    <span>Local replay · recorded and synthetic provider responses</span>
+    <span id="provider-mode"></span>
     <div class="inline">
       <button id="gateway" class="quiet">Checking gateway…</button>
       <button id="theme" class="square" aria-label="Toggle dark mode"></button>
@@ -40,7 +40,7 @@
   <template id="limitations">
     <div class="demo-notes">
       <h3>What runs here</h3>
-      <p>OpenJavaesque uses the Java SDK and a running SCINTX gateway. The gateway evaluates policy using recorded OSV and OSS Index responses and synthetic examples. No live advisory lookup takes place.</p>
+      <p>OpenJavaesque uses the Java SDK and a running SCINTX gateway. The gateway evaluates policy using the provider results. <span data-lookup></span></p>
       <p>Short animations illustrate how each submission method works. Activity shows the actual event times.</p>
       <h3>Where releases go</h3>
       <p>Publish lists a release in this local sample catalog only. Deny and Review keep it out. There is no approval queue, appeal process or automatic rescan.</p>
