@@ -7,6 +7,8 @@ import {answers, executionSteps, sdkStep} from "./source.mjs"
 const decisions = {allow: "Publish", deny: "Deny", review: "Review"}
 const verdicts = {satisfied: "allow", violated: "deny", undetermined: "review"}
 const providers = {osv: "OSV", ossindex: "OSS Index"}
+let live = false
+export const setLive = value => { live = value }
 export const recordedPurls = [
   "pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1",
   "pkg:npm/lodash@4.17.20",
@@ -21,10 +23,14 @@ const descriptions = {
   "glyph-bridge": "Partial coverage",
   "java-archive-upload": "View saved file check",
 }
+// Each rule lists its replay sample, then its live one if a real package matches.
 const examples = {
-  "known-malware": "brass-indent", "critical-vulnerability": "atlas-export-3.2.0",
-  "accepted-risk": "atlas-export-3.1.0", "needs-review": "folio-preview",
-  "provider-run-incomplete": "glyph-bridge", "vulnerabilities-not-covered": "java-archive-upload",
+  "known-malware": ["brass-indent", "flatmap-stream-0.1.1"],
+  "critical-vulnerability": ["atlas-export-3.2.0", "log4j-core-2.14.1"],
+  "accepted-risk": ["atlas-export-3.1.0"],
+  "needs-review": ["folio-preview", "gson-2.8.5"],
+  "provider-run-incomplete": ["glyph-bridge"],
+  "vulnerabilities-not-covered": ["java-archive-upload"],
 }
 export const newButton = `<button class="btn" id="new">${icon("plus")} New submission</button>`
 export const time = value => value ? e(new Date(value).toLocaleString()) : "—"
@@ -111,13 +117,15 @@ function decisionPath(d) {
   </dl>`
 }
 
-function providerContext(job, data) {
+function providerContext(job, rows) {
+  const data = rows.filter(row => !row.unconfigured)
   if (data.length && data.every(row => row.unsupported)) {
-    return "The gateway accepted the input. Neither provider ran because both require a versioned package URL."
+    return "The gateway accepted the input. No provider ran because they all require a versioned package URL."
   }
   if (data.some(row => row.explanation?.includes("requires a versioned package PURL"))) {
-    return "Both providers need a version. Try a package URL such as pkg:npm/lodash@4.17.20."
+    return "Providers need a version. Try a package URL such as pkg:npm/lodash@4.17.20."
   }
+  if (live) return liveContext(job, data)
   if (data.length && data.every(row => row.explanation?.includes("HTTP 404"))) {
     return "No local recording matched this package and version. Neither provider supplied evidence. Try a recorded URL under Custom input."
   }
@@ -135,11 +143,23 @@ function providerContext(job, data) {
   return "The SDK reads findings from the gateway’s response without another request."
 }
 
+function liveContext(job, data) {
+  if (data.some(row => row.explanation?.includes("HTTP 401"))) {
+    return "A provider rejected the gateway’s credentials. Check the token in the gateway settings. Coverage is incomplete."
+  }
+  if (job.gatewayEvidenceStatus === "unavailable") return "No provider could assess this input. Zero findings here means no coverage."
+  if (job.gatewayEvidenceStatus === "partial") return "A provider didn’t finish. The SDK marks coverage as incomplete."
+  if (data.every(row => !row.findings.length)) {
+    return "No advisories were reported. A provider can give the same answer for a package it doesn’t know, so check the name and version."
+  }
+  return "The gateway looked up this version with the live providers. Two reports can refer to the same vulnerability."
+}
+
 function providerLines(job) {
   const data = providerData(job)
   return `<p class="explain">${providerContext(job, data)}</p><div class="provider-list">
-    ${data.map(({slug, findings, status, skipped, unsupported}) => {
-      const empty = unsupported ? "Unsupported input" : skipped ? "Not selected" : status === "completed" ? "No findings" : "Check incomplete"
+    ${data.map(({slug, findings, status, skipped, unsupported, unconfigured}) => {
+      const empty = unconfigured ? "Not configured" : unsupported ? "Unsupported input" : skipped ? "Not selected" : status === "completed" ? "No findings" : "Check incomplete"
       return `<div class="provider-line" data-provider-line="${e(slug)}">
         <span>${e(providers[slug] || slug)}</span>
         <div>${findings.map(f => `<div class="issue"><b data-severity="${e(f.severity)}">${e(f.severity)}</b> ${e(f.title || f.id)}</div>`).join("") ||
@@ -244,11 +264,14 @@ function providerData(job) {
     const skipped = adapter?.selected === false
     const error = run?.error || checks.find(row => row.error)?.error
     const unsupported = skipped && adapter.reasons?.includes("unsupported_artifact_input")
-    const status = unsupported ? "Unsupported input" : run?.status || (skipped ? "Not selected" : "No run recorded")
-    const explanation = unsupported
+    const unconfigured = skipped && adapter.reasons?.includes("provider_not_registered")
+    const status = unconfigured ? "Not configured" : unsupported ? "Unsupported input" : run?.status || (skipped ? "Not selected" : "No run recorded")
+    const explanation = unconfigured
+      ? "The gateway has no token for this provider, so it was left out of this check."
+      : unsupported
       ? "This adapter checks versioned package URLs. It cannot scan file contents or digests."
       : error?.message || error?.code || adapter?.reasons?.join(", ")
-    return {slug, checks, report, findings, status, skipped, unsupported, explanation}
+    return {slug, checks, report, findings, status, skipped, unsupported, unconfigured, explanation}
   })
 }
 
@@ -267,13 +290,14 @@ function checkTable(slug, checks) {
 function providerResults(job) {
   const coverage = job.gatewayEvidenceStatus
   const data = providerData(job)
-  const unsupported = data.length > 0 && data.every(row => row.unsupported)
+  const configured = data.filter(row => !row.unconfigured)
+  const unsupported = configured.length > 0 && configured.every(row => row.unsupported)
   const reports = data.filter(row => row.report && !row.skipped)
   const noVerdict = reports.length > 0 && reports.every(row => row.report.providerVerdict == null)
   return `<div class="between"><button class="text-link" data-source="summary">${icon("code")} See evidence helpers</button>
     <span class="coverage">Evidence ${badge(coverage, coverage === "complete" ? "good" : "")}</span></div>
     <p>OSV (Open Source Vulnerabilities) and Sonatype OSS Index look up known vulnerabilities by package and version. OSV also checks for reported malware. A capability groups related checks.</p>
-    ${unsupported ? "<p>Neither provider ran. The gateway marks the unsupported checks as errored. No file or digest was sent to either provider.</p>" : ""}
+    ${unsupported ? "<p>No provider ran. The gateway marks the unsupported checks as errored. The file or digest was not sent to any provider.</p>" : ""}
     ${noVerdict ? "<p>These adapters supply findings without a separate provider verdict. The gateway applies the policy.</p>" : ""}
     ${data.map(({slug, checks, report, findings, status, explanation}) => {
       return `<section class="provider" data-provider="${e(slug)}">
@@ -285,7 +309,7 @@ function providerResults(job) {
         ${findings.map(f => `<div class="finding">
           ${badge(f.severity, f.severity)} <code>${e(f.id)}</code> <span>${e(f.title || f.type)}</span>
         </div>`).join("")}
-        ${!unsupported && explanation ? `<p>${e(explanation)}</p>` : ""}
+        ${(!unsupported || status === "Not configured") && explanation ? `<p>${e(explanation)}</p>` : ""}
         ${report?.providerVerdict != null ? `<p>Provider verdict · ${e(report.providerVerdict)}</p>` : ""}
       </section>`
     }).join("") || "<p>There are no provider runs for this artifact.</p>"}
@@ -355,7 +379,7 @@ function rules(file, marks, report, list = [], focus = "") {
       ${file.rules.filter(rule => rule.type === type).map(({id, description, when}) => {
         const result = triggered.find(item => item.id === id)
         const citations = result?.matches?.flatMap(match => match.evidence || []) || []
-        const example = list.find(row => row.key === examples[id])
+        const example = list.find(row => examples[id]?.includes(row.key))
         const sample = example?.purl?.split("/").pop() || example?.filename || example?.label
         return `<div class="rule" data-rule="${e(id)}" data-mark="${e(marks.get(id))}" ${id === focus ? "data-focus" : ""}>
           <div class="between"><button class="rule-name" data-yaml-rule="${e(id)}" aria-haspopup="dialog"

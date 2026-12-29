@@ -2,7 +2,7 @@
 
 OpenJavaesque is a sample registry that checks each package with SCINTX before publishing it. SCINTX returns a **policy verdict**. The registry then makes its own **decision**.
 
-[Start the demos with Docker Compose](../../../docs/M2-REFERENCE.md#start-the-apps) and open [localhost:8081](http://localhost:8081/). [Run a check](../../../docs/RUNBOOK.md#check-a-package-in-openjavaesque) to see the SDK call and helper results. Select **See Java SDK code** in the first step for code from these files.
+[Start the demo with Docker Compose](../../../docs/M2-REFERENCE.md#start-the-apps) and open [localhost:8081](http://localhost:8081/). [Run a check](../../../docs/RUNBOOK.md#check-a-package-in-openjavaesque) to see the SDK call and helper results. Select **See Java SDK code** in the first step for code from these files.
 
 | Part | Source | What it does |
 | --- | --- | --- |
@@ -69,7 +69,7 @@ Pending jobs resume by ID after a restart. If the registry loses a receipt, it k
 
 ## Check a package in one call
 
-Given a configured `ScintxClient` named `client`, the Java SDK can submit an artifact, wait for completion and read the policy report in one call. Here `assessment.verdict()` returns `SATISFIED` and `assessment.policyReport().annotations()` includes `needs-review`.
+Given a configured `ScintxClient` named `client`, the Java SDK can submit an artifact, wait for completion and read the policy report in one call. In [replay mode](../../../docs/M2-REFERENCE.md#live-and-replay-modes), `assessment.verdict()` returns `SATISFIED` and `assessment.policyReport().annotations()` includes `needs-review`.
 
 ```java
 var artifact = new org.eclipse.scintx.sdk.Artifact.PurlArtifact(
@@ -82,7 +82,7 @@ var report = assessment.policyReport();
 For `POST /api/check`, send a PURL or digest and a `strategy` of `evaluate_sync`, `evaluate`, `background`, `run_scan` or `handle_wait`. Omitting the strategy preserves the callback path (`evaluate`). With a saved `submissionId`, choose `poll_once` or `resume` (default). A completed check reads the aggregate report for provider selection. The registry previews the decision without saving a job or public listing.
 
 ```sh
-curl -sS -H 'Content-Type: application/json' -d '{"purl":"pkg:maven/org.example.inkwell/atlas-export@3.2.0"}' http://localhost:8081/api/check
+curl -sS -H 'Content-Type: application/json' -d '{"purl":"pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1"}' http://localhost:8081/api/check
 ```
 
 The synchronous assessment uses the SDK defaults (30 seconds). The other wait strategies use 10 seconds unless the caller sets `deadlineMs` between 1 and 30,000. Individual HTTP requests have their own timeout. Calls to fetch reports after a separate wait have their own request budgets too.
@@ -97,7 +97,7 @@ Timeouts without an ID return HTTP 504. A lost receipt can mean the gateway acce
 
 ## Submit a file
 
-Start the demos with Docker Compose. From the demo repository root, send the sample JAR to the Java registry on `localhost:8081`.
+Start the demo with Docker Compose. From the demo repository root, send the sample JAR to the Java registry on `localhost:8081`.
 
 ```sh
 curl -sS -F 'content=@samples/openjavaesque-demo-0.0.1.jar;type=application/java-archive' http://localhost:8081/jobs

@@ -1,0 +1,23 @@
+# SPDX-License-Identifier: EPL-2.0
+# Query the real providers. The gateway already defaults to their public endpoints.
+services:
+  gateway:
+    environment:
+      # OSV needs no account. The gateway leaves OSS Index out until it has a token.
+      SCINTX_OSSINDEX_USERNAME: ${SCINTX_OSSINDEX_USERNAME:-}
+      SCINTX_OSSINDEX_TOKEN: ${SCINTX_OSSINDEX_TOKEN:-}
+
+  java:
+    environment:
+      SCINTX_REFERENCE_MODE: live
+    volumes:
+      # The sample picker lists real packages in this mode.
+      - type: bind
+        source: ./samples/live.json
+        target: /app/samples/outcomes.json
+        read_only: true
+        bind: {create_host_path: false}
+
+  sample-catalog:
+    environment:
+      SCINTX_REFERENCE_MODE: live

@@ -1,22 +1,15 @@
 # Copyright (c) 2026 Contributors to the Eclipse Foundation
 # SPDX-License-Identifier: EPL-2.0
-"""Build the three registry-specific archives and verify their catalog identities."""
+"""Build the sample package archive and verify its catalog identity."""
 
 import argparse
-import base64
-import gzip
 import hashlib
 import io
 import json
-import tarfile
 import zipfile
 from pathlib import Path
 
 SAMPLES = Path(__file__).resolve().parent
-
-
-def json_bytes(value):
-    return (json.dumps(value, indent=2) + "\n").encode()
 
 
 def zip_bytes(files):
@@ -41,60 +34,9 @@ def java_archive():
     })
 
 
-def node_archive():
-    files = {
-        "package/package.json": {"name": "node-lode-demo", "version": "0.0.1", "private": True},
-        "package/data.json": {"greeting": "Hello from The Node Lode."},
-    }
-    stream = io.BytesIO()
-    with gzip.GzipFile(filename="", fileobj=stream, mode="wb", mtime=0, compresslevel=9) as compressed:
-        with tarfile.open(fileobj=compressed, mode="w", format=tarfile.USTAR_FORMAT) as archive:
-            for name, payload in files.items():
-                data = json_bytes(payload)
-                member = tarfile.TarInfo(name)
-                member.size = len(data)
-                member.mode = 0o644
-                member.mtime = 0
-                archive.addfile(member, io.BytesIO(data))
-    return stream.getvalue()
-
-
-def wheel():
-    info = "pip_stop_demo-0.0.1.dist-info/"
-    files = {
-        "pip_stop_demo/__init__.py": b'''# SPDX-License-Identifier: EPL-2.0
-"""A small sample package for The Pip Stop registry."""
-
-
-def greeting() -> str:
-    return "Hello from The Pip Stop!"
-''',
-        info + "METADATA": b"""Metadata-Version: 2.1
-Name: pip-stop-demo
-Version: 0.0.1
-Summary: An offline upload fixture for The Pip Stop sample registry
-
-""",
-        info + "WHEEL": b"""Wheel-Version: 1.0
-Generator: SCINTX registry sample
-Root-Is-Purelib: true
-Tag: py3-none-any
-""",
-    }
-    rows = []
-    for name, content in files.items():
-        digest = base64.urlsafe_b64encode(hashlib.sha256(content).digest()).rstrip(b"=")
-        rows.append(f"{name},sha256={digest.decode()},{len(content)}\n")
-    rows.append(f"{info}RECORD,,\n")
-    files[info + "RECORD"] = "".join(rows).encode()
-    return zip_bytes(files)
-
-
 def build_catalog():
     return {
         "java": ("openjavaesque-demo-0.0.1.jar", java_archive()),
-        "node": ("node-lode-demo-0.0.1.tgz", node_archive()),
-        "python": ("pip_stop_demo-0.0.1-py3-none-any.whl", wheel()),
     }
 
 

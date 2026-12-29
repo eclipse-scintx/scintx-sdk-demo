@@ -1,60 +1,55 @@
-# SCINTX SDK demos
+# SCINTX SDK demo
 
-Three sample registries check packages with SCINTX before publishing them. SCINTX returns a policy verdict, and each registry decides what to do with it.
+OpenJavaesque is a sample registry that checks packages with SCINTX before publishing them. SCINTX looks up each package with OSV and OSS Index and returns a policy verdict. The registry decides what to do with it.
 
-The default demo and the [Eclipse M2 setup with PostgreSQL](docs/OFFICIAL.md) use the same recorded provider responses for the shared examples.
+## Start the demo
 
-## Start the demos with Docker Compose
-
-Start Docker Desktop or Docker Engine with the current Compose plugin. From the repository root, run
+Use Docker or Podman. From the repository root, run the command for your tool.
 
 ```sh
 docker compose up --build -d --wait
 ```
 
-The first build needs internet access to download [source code](docs/M2-REFERENCE.md#matching-source-revisions), images and dependencies. Compose loads eight sample scans per registry. No provider accounts are required.
+```sh
+podman compose up --build -d --wait
+```
 
-## Open a registry on localhost
+Both need a current version of Docker Compose. Podman uses it as a [compose provider](https://docs.podman.io/en/latest/markdown/podman-compose.1.html), so check that `podman compose version` prints `Docker Compose`. The other guides use `docker compose`. With Podman, type `podman compose` instead.
 
-Once Compose finishes, open one of these links on the computer running Docker. The links use the [default ports](docs/M2-REFERENCE.md#settings).
+The first build needs internet access to download [source code](docs/M2-REFERENCE.md#matching-source-revisions), images and dependencies. Once Compose finishes, open [localhost:8081](http://localhost:8081/) on the same computer. Compose loads eight sample scans.
 
-| Registry | Local address | How it uses the SDK |
-| --- | --- | --- |
-| OpenJavaesque | [localhost:8081](http://localhost:8081/) | Compare a [one-call Java assessment](backends/java/m2/README.md#check-a-package-in-one-call) with a worker that saves the submission ID and polls for a report. |
-| The Node Lode | [localhost:8082](http://localhost:8082/) | A [Node worker](backends/typescript/m2/server.mjs) uses the TypeScript SDK to resume scans by ID. Only approved versions appear in npm metadata. |
-| The Pip Stop | [localhost:8083](http://localhost:8083/) | A [Python worker](backends/python/m2/README.md) asks the SDK to wait for a result and call the registry when the scan finishes. |
+## Choose where lookups go
+
+By default the gateway queries the real [OSV](https://osv.dev/) service, which needs no account. It sends the name and version of each package you check, so use public packages only.
+
+OSS Index needs a token. Copy [.env.example](.env.example) to `.env`, set `SCINTX_OSSINDEX_TOKEN` (and `SCINTX_OSSINDEX_USERNAME` if your account uses one), then rerun the startup command. Without a token the gateway leaves OSS Index out, and the results page shows it as **Not configured**.
+
+For tests, offline work or repeatable results, set `SCINTX_PROVIDERS=replay`. The gateway then reads saved responses from a local service and sends nothing to either provider.
+
+```sh
+export SCINTX_PROVIDERS=replay
+```
+
+In PowerShell, use `$env:SCINTX_PROVIDERS='replay'`. You can also set it in `.env`. Then run the startup command. Use the same value for later commands such as `docker compose down`. Each mode keeps its own saved jobs. Both use the same ports, so stop one before starting the other or [change the ports](docs/M2-REFERENCE.md#settings).
 
 ## Try a package
 
-### Start with OpenJavaesque
-
-1. Open [localhost:8081](http://localhost:8081/) and choose **Run check** for `folio-preview@1.4.0`.
-2. Follow the Java SDK call and both providers' findings on the result page. The gateway reports `satisfied`. OpenJavaesque would choose Review because of the `needs-review` annotation.
+1. Open [localhost:8081](http://localhost:8081/) and choose **Run check** for `gson@2.8.5`.
+2. Follow the Java SDK call, provider findings, policy verdict and registry decision on the result page. OSV lists a high-severity advisory for this version, so the gateway adds a `needs-review` annotation and OpenJavaesque chooses Review.
 3. Choose **Submit for publication**. This starts a new scan, records the decision in **Submissions** and keeps the release private.
+4. Choose **Custom input** to check any public package URL with an exact version.
 
-Follow the [walkthrough](docs/RUNBOOK.md#check-a-package-in-openjavaesque) or select **See Java SDK code** in the first step for the full code excerpts.
+Live advisories change, so your results may differ. OSV also reports no findings for a package it doesn't know. Check the name and version before you trust a clean result.
 
-Open **About this demo** for its limits. Publication affects only the local catalog. The registry has no sign-in, approval queue or periodic rescanning. Use disposable inputs. See [production considerations](docs/M2-REFERENCE.md) for details.
+The [walkthrough](docs/RUNBOOK.md) uses replay mode, where every result is fixed. Select **See Java SDK code** in the first step for the full code excerpts.
 
-### Use The Node Lode or The Pip Stop
+Open **About this demo** for its limits. Publication affects only the local catalog. The registry has no sign-in, approval queue or periodic rescanning. Keep it on localhost and use disposable inputs. See [production considerations](docs/M2-REFERENCE.md#before-a-production-rollout) for details.
 
-For a code walkthrough, open **SDK snippets**. Both registries follow the [same eight steps](docs/RUNBOOK.md#follow-the-sdk-walkthrough), from importing the SDK and configuring the client to deciding which versions become public.
-
-1. In **Packages**, open a package to see its published versions. Select **Try the demo** to open **Admin**.
-2. Under **Try a submission**, start with **Publish**. Its **Try** button fills in the sample package URL (PURL) and shows the expected registry action. Select **Submit package** to start the scan.
-3. Compare the gateway policy and evidence with the registry’s **Publication status**. Select **View public package** to see the published version. For a private result, use **Check public catalog** to verify that the version is absent.
-4. Back in **Admin**, open the scan in **Submission history** and select **Try next scenario**. Choose **Submit package** each time to work through **Review**, **Deny** and **Defer**.
-
-**Published** means the registry lists the package URL in its catalog. A PURL scan does not make an archive available for download.
-
-Keep the demos on localhost. Anyone who can open a registry can submit packages without signing in. **Reset submissions**, or **Remove manual submissions** in OpenJavaesque, removes all manual scans in that registry. Starter scans and gateway records remain.
-
-Run `docker compose down` to stop the demos and keep the saved jobs.
+Run `docker compose down` to stop the demo and keep the saved jobs. Add `--volumes` to delete them and start fresh next time.
 
 ## Guides
 
-- [Compare your run with the expected output](docs/EXPECTED-OUTPUT.md) and read the [production limitations](docs/M2-REFERENCE.md#before-a-production-rollout).
-- [Check a package in OpenJavaesque](docs/RUNBOOK.md#check-a-package-in-openjavaesque).
-- [Follow a package through review](docs/RUNBOOK.md#follow-a-package-through-review) and [compare SDK calls](docs/RUNBOOK.md#sdk-calls-by-language).
+- [Follow a check in OpenJavaesque](docs/RUNBOOK.md) and [compare SDK calls](docs/RUNBOOK.md#java-sdk-calls).
+- [Compare a replay run with the expected output](docs/EXPECTED-OUTPUT.md).
 - [Submit jobs with curl](docs/M2-REFERENCE.md#registry-http-api) and [check the sample files and hashes](samples/README.md).
-- [Run the optional Docker tests](docs/TESTING.md) and [review the limits of the demos](docs/M2-REFERENCE.md#before-a-production-rollout).
+- [Run the tests](docs/TESTING.md) or the [Eclipse M2 setup with PostgreSQL](docs/OFFICIAL.md).

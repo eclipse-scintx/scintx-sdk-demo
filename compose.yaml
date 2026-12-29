@@ -1,3 +1,9 @@
-name: scintx-m2-registries
+# SCINTX_PROVIDERS chooses where the gateway looks up packages.
+#   live    Query OSV and, with a token, OSS Index. This is the default.
+#   replay  Answer from saved responses for tests and offline use.
+# Each mode has its own project name, so saved jobs never mix.
+name: openjavaesque-${SCINTX_PROVIDERS:-live}
 include:
-  - ./compose.m2.yaml
+  - path:
+      - ./compose.m2.yaml
+      - ./compose.${SCINTX_PROVIDERS:-live}.yaml

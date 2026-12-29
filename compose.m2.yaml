@@ -27,37 +27,11 @@ networks:
     driver: bridge
 
 services:
-  providers:
-    build:
-      context: .
-      target: providers
-      additional_contexts:
-        fixtures: "${SCINTX_FIXTURES_DIR:-https://github.com/eclipse-scintx/scintx-sdk-python.git#a71ecdcec1eb59a183b2b15d8abaae038af14206:tests}"
-        m2: "${SCINTX_CORE_DIR:-https://github.com/eclipse-scintx/scintx.git#e3398d1c2e1c63c383c04cc4ae1d3cf8ebcf0a3c}"
-    networks: [client]
-    user: "10001:10001"
-    cap_drop: [ALL]
-    security_opt: ["no-new-privileges:true"]
-    command: [python, -I, -B, /app/serve-fixtures.py]
-    read_only: true
-    volumes:
-      - ./scripts/serve-fixtures.py:/app/serve-fixtures.py:ro
-      - ./samples/provider-exchanges.json:/app/exchanges.json:ro
-    healthcheck:
-      <<: *health
-      test: [CMD, python, -c, "import urllib.request as u; u.urlopen('http://127.0.0.1:8081/readyz', timeout=2).read()"]
-
   gateway:
     build: "${SCINTX_GATEWAY_DIR:-https://github.com/eclipse-scintx/scintx.git#85295b530595ea0a29cadc881dedf07c87cadb13}"
     networks: [client]
-    depends_on:
-      providers: {condition: service_healthy}
     environment:
       SCINTX_INSTANCE_ID: registry-demo
-      SCINTX_OSV_BASE_URL: http://providers:8081
-      SCINTX_OSSINDEX_BASE_URL: http://providers:8081
-      SCINTX_OSSINDEX_USERNAME: reference
-      SCINTX_OSSINDEX_TOKEN: synthetic-fixture
       SCINTX_AUTH_BEARER_TOKEN: ${SCINTX_TOKEN:-}
       SCINTX_DEFAULT_POLICY: package-publication
     ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
@@ -70,6 +44,8 @@ services:
         bind: {create_host_path: false}
     healthcheck:
       <<: *health
+      # Podman drops the health check stored in the image.
+      test: [CMD, /scintx, health]
 
   java:
     <<: *registry
@@ -77,8 +53,6 @@ services:
       context: .
       args: {SDK_INPUT: "${SDK_INPUT:-source}"}
       target: java
-      additional_contexts:
-        sdk: "${SCINTX_JAVA_SDK_DIR:-https://github.com/eclipse-scintx/scintx-sdk-java.git#25bc31d98a389127d2558e27cd1ae684167f1f24}"
     environment: *registry-env
     ports: ["127.0.0.1:${JAVA_PORT:-8081}:3000"]
     volumes:
@@ -94,52 +68,15 @@ services:
       <<: *health
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/healthz"]
 
-  node:
-    <<: *registry
-    build: &node-build
-      context: .
-      args: {SDK_INPUT: "${SDK_INPUT:-source}"}
-      target: node
-      additional_contexts:
-        sdk: "${SCINTX_NODE_SDK_DIR:-https://github.com/eclipse-scintx/scintx-sdk-typescript.git#8a269cdd78470a596778eb13408bc50078201b3e}"
-    environment:
-      <<: *registry-env
-      POLL_INTERVAL_MS: ${POLL_INTERVAL_MS:-2500}
-    ports: ["127.0.0.1:${TYPESCRIPT_PORT:-8082}:3000"]
-    volumes: [node-jobs:/data, sample-catalog:/catalog:ro]
-    healthcheck:
-      <<: *health
-      test: [CMD, node, -e, "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
-
-  python:
-    <<: *registry
-    build: &python-build
-      context: .
-      args: {SDK_INPUT: "${SDK_INPUT:-source}"}
-      target: python
-      additional_contexts:
-        sdk: "${SCINTX_PYTHON_SDK_DIR:-https://github.com/eclipse-scintx/scintx-sdk-python.git#a71ecdcec1eb59a183b2b15d8abaae038af14206}"
-    environment: *registry-env
-    ports: ["127.0.0.1:${PYTHON_PORT:-8083}:3000"]
-    volumes: [python-jobs:/data, sample-catalog:/catalog:ro]
-    healthcheck:
-      <<: *health
-      test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:3000/health', timeout=2).close()"]
-
   # Opt-in tests use the same SDK sources as the apps and isolated loopback servers.
   test-java:
     profiles: [tests]
     build: {<<: *java-build, target: test-java}
     network_mode: none
 
-  test-node:
+  test-samples:
     profiles: [tests]
-    build: {<<: *node-build, target: test-node}
-    network_mode: none
-
-  test-python:
-    profiles: [tests]
-    build: {<<: *python-build, target: test-python}
+    build: {context: ., target: test-samples}
     network_mode: none
 
   sample-catalog:
@@ -147,8 +84,6 @@ services:
     command: [python, -I, -u, /bootstrap/seed-catalog.py, --service]
     depends_on:
       java: {condition: service_healthy, restart: true}
-      node: {condition: service_healthy, restart: true}
-      python: {condition: service_healthy, restart: true}
     environment:
       SCINTX_SEED_SAMPLES: ${SCINTX_SEED_SAMPLES:-1}
     networks: [client]
@@ -180,5 +115,3 @@ volumes:
   gateway-data: {}
   sample-catalog: {}
   java-jobs: {}
-  node-jobs: {}
-  python-jobs: {}

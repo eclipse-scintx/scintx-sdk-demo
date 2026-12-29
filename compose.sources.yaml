@@ -1,0 +1,10 @@
+# SPDX-License-Identifier: EPL-2.0
+# Build with a local Java SDK. Add this file after compose.yaml.
+# Named build contexts need Docker with BuildKit.
+x-sdk: &sdk
+  build:
+    additional_contexts:
+      sdk: "${SCINTX_JAVA_SDK_DIR:?Set SCINTX_JAVA_SDK_DIR to a Java SDK checkout}"
+services:
+  java: *sdk
+  test-java: *sdk

@@ -19,7 +19,9 @@ from urllib.parse import quote
 import uuid
 
 
-REGISTRIES = {name: f"{name}:3000" for name in ("java", "node", "python")}
+REGISTRIES = {"java": "java:3000"}
+ACTIONS = ("allow", "review", "deny", "defer")
+STATUSES = ("completed", "partial", "failed")
 DIGEST_SIZES = {"sha256": 64, "sha384": 96, "sha512": 128}
 READY = Path("/tmp/catalog-ready")
 MAX_FILE = 64 * 1024 * 1024
@@ -144,9 +146,13 @@ def read_job(http, host, job_id, end):
 
 def observed(sample, kind, identity, job):
     snapshot = job.get("snapshot") or {}
+    # Live advisories change, so those samples accept any finished result.
+    action = sample.get("action", job.get("action"))
+    scan = sample.get("status", snapshot.get("status"))
     if (job.get("status") != "terminal" or not job.get("submissionId") or job["submissionId"] != snapshot.get("id")
-            or job.get("action") != sample["action"] or snapshot.get("status") != sample["status"]
-            or job.get("inputKind") != kind or job.get("visible") is not (sample["action"] == "allow")):
+            or action not in ACTIONS or scan not in STATUSES
+            or job.get("action") != action or snapshot.get("status") != scan
+            or job.get("inputKind") != kind or job.get("visible") is not (action == "allow")):
         raise ValueError(f"{sample['key']}: job {job['id']} has unexpected state, snapshot or decision")
     if kind == "content":
         metadata = snapshot.get("artifact", {}).get("contentMeta", {})
@@ -162,7 +168,7 @@ def observed(sample, kind, identity, job):
             "action": job["action"], "status": snapshot["status"], "inputKind": job["inputKind"]}
 
 
-def seed_registry(name, items, samples, catalog, http):
+def seed_registry(name, items, samples, catalog, http, live=False):
     host = REGISTRIES[name]
     public_path = catalog / f"{name}.json"
     state_path = catalog / ".seed" / f"{name}.json"
@@ -185,7 +191,7 @@ def seed_registry(name, items, samples, catalog, http):
         key = sample["key"]
         if not isinstance(sample.get("label"), str) or not sample["label"].strip():
             raise ValueError(f"{name}/{key}: missing label")
-        if sample["action"] not in ("allow", "review", "deny", "defer") or sample["status"] not in ("completed", "partial", "failed"):
+        if not live and (sample.get("action") not in ACTIONS or sample.get("status") not in STATUSES):
             raise ValueError(f"{name}/{key}: invalid expected outcome")
         kind, identity, body, media = artifact(sample, samples)
         fingerprint = hashlib.sha256(json.dumps([kind, identity], sort_keys=True).encode()).hexdigest()
@@ -243,25 +249,26 @@ def seed_registry(name, items, samples, catalog, http):
 
 
 def sample_manifest(samples, mode):
-    if mode == "official":
-        # The registries serve this same file to the sample picker.
-        manifest = load(samples / "official.json", None)
+    if mode in ("live", "official"):
+        # The registry serves this same file to the sample picker.
+        manifest = load(samples / f"{mode}.json", None)
         if (not isinstance(manifest, dict) or manifest.get("referenceMode") != mode
                 or not isinstance(manifest.get("samples"), list) or not manifest["samples"]):
-            raise ValueError("Expected the official M2 samples in samples/official.json")
-        # OpenJavaesque only publishes, reviews or denies. It reviews what the others defer.
-        reviewed = [{**row, "action": "review"} if row["action"] == "defer" else row for row in manifest["samples"]]
-        return {name: reviewed if name == "java" else manifest["samples"] for name in REGISTRIES}
+            raise ValueError(f"Expected {mode} samples in samples/{mode}.json")
+        # OpenJavaesque has no defer action. It reviews those packages.
+        return {"java": [{**row, "action": "review"} if row.get("action") == "defer" else row
+                         for row in manifest["samples"]]}
     if mode != "demo":
-        raise ValueError("SCINTX_REFERENCE_MODE must be demo or official")
+        raise ValueError("SCINTX_REFERENCE_MODE must be live, demo or official")
     manifest = load(samples / "catalog.json", None)
     if not isinstance(manifest, dict) or set(manifest) != set(REGISTRIES):
-        raise ValueError("samples/catalog.json must list java, node and python")
+        raise ValueError("samples/catalog.json must list java")
     return manifest
 
 
 def seed(samples, catalog, http=None):
-    manifest = sample_manifest(samples, os.environ.get("SCINTX_REFERENCE_MODE", "demo"))
+    mode = os.environ.get("SCINTX_REFERENCE_MODE", "demo")
+    manifest = sample_manifest(samples, mode)
     with catalog_lock(catalog / ".seed"):
         # A registry can identify a seed job before its receipt reaches the index.
         token_path = catalog / "seed-token"
@@ -275,7 +282,7 @@ def seed(samples, catalog, http=None):
         if http is None:
             http = partial(request, seed_token=token)
         for name in REGISTRIES:
-            seed_registry(name, manifest[name], samples, catalog, http)
+            seed_registry(name, manifest[name], samples, catalog, http, mode == "live")
 
 
 def main():

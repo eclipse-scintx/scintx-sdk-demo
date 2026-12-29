@@ -1,15 +1,11 @@
 # SPDX-License-Identifier: EPL-2.0
-"""Exercise running registry apps on Eclipse M2 Compose. Recheck saved jobs with GET only."""
+"""Exercise OpenJavaesque on Eclipse M2 Compose. Recheck saved jobs with GET only."""
 import argparse
-import base64
-from concurrent.futures import ThreadPoolExecutor
 import hashlib
 from http.client import HTTPConnection
-import io
 import json
 from pathlib import Path
 import re
-import tarfile
 import time
 import uuid
 
@@ -25,15 +21,15 @@ FINDINGS = {
     "review": {"osv": ("GHSA-35jh-r3h4-6jhm", "high"), "ossindex": ("CVE-2021-23337", "high")},
     "deny": {"osv": ("GHSA-jfh8-c2jp-5v3q", "critical"), "ossindex": ("CVE-2021-44228", "critical")},
 }
-MONITORS = {"java": "registry-polling", "node": "npm-polling", "python": "sdk-polling"}
+MONITORS = {"java": "registry-polling"}
 UPLOAD = Path(__file__).resolve().parents[1] / "samples" / "scintx-demo-allow-1.0.0.tgz"
 UNLISTED = ("pkg:npm/scintx-demo-deny@1.0.0", "invalid-purl")
 GUARD_ERROR = {"error": "Choose a package URL from the official M2 samples"}
 
 
 def registry_action(service, action):
-    """OpenJavaesque reviews what the other registries defer."""
-    return "review" if service == "java" and action == "defer" else action
+    """OpenJavaesque has no defer action. It reviews those packages."""
+    return "review" if action == "defer" else action
 
 
 def require(condition, message):
@@ -55,29 +51,7 @@ def request(port, path, method="GET", body=None, media="application/json", statu
         connection.close()
 
 
-def npm_archive(name):
-    """Use a unique package so repeated runs need no database reset."""
-    manifest = json.dumps({"name": name, "version": "1.0.0"}).encode()
-    stream = io.BytesIO()
-    with tarfile.open(fileobj=stream, mode="w:gz", compresslevel=6) as archive:
-        entry = tarfile.TarInfo("package/package.json")
-        entry.size = len(manifest)
-        archive.addfile(entry, io.BytesIO(manifest))
-    return stream.getvalue()
-
-
 def submit(port, case):
-    if case == "npm":
-        name = "scintx-check-" + uuid.uuid4().hex
-        filename = name + "-1.0.0.tgz"
-        data = npm_archive(name)
-        body = {"name": name, "versions": {"1.0.0": {"name": name, "version": "1.0.0"}},
-                "_attachments": {filename: {"data": base64.b64encode(data).decode(), "length": len(data)}}}
-        response = request(port, "/npm/" + name, "PUT", body, status=201)
-        require(response["scan"] == "pending", "Missing pending npm scan")
-        row, = [r for r in request(port, "/api/scans")["scans"] if r.get("filename") == filename]
-        return {"jobId": row["jobId"], "submissionId": row["submissionId"], "name": name,
-                "sha256": hashlib.sha256(data).hexdigest(), "size": len(data)}
     if case == "upload":
         boundary = "m2-" + uuid.uuid4().hex
         header = (f'--{boundary}\r\nContent-Disposition: form-data; name="content"; filename="{UPLOAD.name}"'
@@ -137,13 +111,11 @@ def check_reports(gateway, job, action, policy_id):
     expected = FINDINGS.get(action, {})
     require(sorted(hits) == sorted((name, *finding) for name, finding in expected.items()),
             f"{sid} unexpected normalized findings {hits}")
-    # Node records one audit row per finding. Java and Python nest findings in each check.
     audit = job["evidence"]
     require({r["provider"] for r in audit} == reports.keys()
             and all(r["providerRunId"] == reports[r["provider"]]["providerRunId"] for r in audit),
             f"{sid} registry audit trail lost the provider identity")
-    recorded = [(r["provider"], r["findingId"], r["severity"]) for r in audit if "findingId" in r]
-    recorded.extend((r["provider"], f["id"], f["severity"]) for r in audit for f in r.get("findings", []))
+    recorded = [(r["provider"], f["id"], f["severity"]) for r in audit for f in r["findings"]]
     require(sorted(recorded) == sorted(hits), f"{sid} registry audit trail changed a finding")
     citations = [(e["provider"], e["findingId"], e["providerRunId"], e["providerReportId"])
                  for rule in policy["annotations"] + policy["violations"]
@@ -166,22 +138,15 @@ def check_job(service, port, gateway, case, ref, policy_id="baseline-security"):
     tag = f"{service} {case} {job_id}"
     require(job["id"] == job_id and job["monitor"] == MONITORS[service]
             and job.get("submissionId") == ref["submissionId"], tag + " receipt changed")
-    outcome = "defer" if case in ("upload", "npm") else case
+    outcome = "defer" if case == "upload" else case
     action = registry_action(service, outcome)
     require(job["status"] == "terminal" and job["action"] == action and job["visible"] is (action == "allow")
             and job["activity"][-1]["kind"] == "decision" and job["activity"][-1]["detail"] == action,
             tag + f" unexpected action {job.get('action')} ({job.get('reason')})")
     snapshot = check_reports(gateway, job, outcome, policy_id)
-    if case in ("upload", "npm"):
+    if case == "upload":
         meta = snapshot["artifact"]["contentMeta"]
-        if case == "npm":
-            name = ref["name"]
-            require(re.fullmatch("scintx-check-[a-f0-9]{32}", name), "Wrong npm name")
-            filename, sha, size = name + "-1.0.0.tgz", ref["sha256"], ref["size"]
-            request(port, "/npm/" + name, status=404)
-            request(port, f"/npm/{name}/-/{filename}", status=404)
-        else:
-            filename, sha, size = UPLOAD.name, hashlib.sha256(UPLOAD.read_bytes()).hexdigest(), UPLOAD.stat().st_size
+        filename, sha, size = UPLOAD.name, hashlib.sha256(UPLOAD.read_bytes()).hexdigest(), UPLOAD.stat().st_size
         require(job["inputKind"] == "content" and meta["filename"] == job["filename"] == filename
                 and meta["sha256"] == sha and meta["sizeBytes"] == size, tag + " wrong uploaded bytes")
     else:
@@ -226,7 +191,7 @@ def check_registry(service, port, gateway, saved):
         case = row["action"] if previous[key].get("purl") else "defer"
         results["starter-" + case] = check_job(service, port, gateway, case, ref)
     guard = check_guard(port, saved)
-    cases = [*INPUTS, "upload"] + (["npm"] if service == "node" else [])
+    cases = [*INPUTS, "upload"]
     refs = {case: saved["jobs"][case] if saved is not None else submit(port, case) for case in cases}
     for case, ref in refs.items():
         require(saved is not None or ref["jobId"] not in previous, f"{service} reused an old job")
@@ -254,7 +219,7 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--output", type=Path, help="Create jobs and save results in a new file")
     mode.add_argument("--recheck", type=Path, help="Use only GET requests to verify saved jobs")
-    for name, port in zip(("gateway", *MONITORS), range(19090, 19094)):
+    for name, port in zip(("gateway", *MONITORS), (19090, 19091)):
         parser.add_argument("--" + name + "-port", type=int, default=port)
     args = parser.parse_args()
     if args.output and (args.output.exists() or not args.output.parent.is_dir()):
@@ -265,20 +230,18 @@ def main():
                 and all(isinstance(v, dict) and isinstance(v.get("guard"), dict) and isinstance(v.get("jobs"), dict)
                         for v in saved.values()), "Invalid saved run")
     require(request(args.gateway_port, "/readyz")["status"] == "ready", "Gateway not ready")
-    with ThreadPoolExecutor(max_workers=3) as pool:
-        checks = {name: pool.submit(check_registry, name, getattr(args, name + "_port"), args.gateway_port,
+    results = {name: check_registry(name, getattr(args, name + "_port"), args.gateway_port,
                                     saved[name] if args.recheck else None) for name in MONITORS}
-        results = {name: check.result() for name, check in checks.items()}
     rows = [row for registry in results.values() for row in registry["jobs"].values()]
     ids = [row["submissionId"] for row in rows if row["submissionId"]]
-    require(len(rows) == len({r["jobId"] for r in rows}) == len(ids) == len(set(ids)) == 28,
+    require(len(rows) == len({r["jobId"] for r in rows}) == len(ids) == len(set(ids)) == 9,
             "Missing or reused registry job or gateway submission")
     if args.output:
         with args.output.open("x", encoding="utf-8") as output:
             json.dump(results, output, indent=2)
             output.write("\n")
-    checks = "6 HTTP 422 rejections" if args.output else "6 saved guard checks (GET only)"
-    print(f"PASS 12 starters, 16 additional submissions, {checks} and blocked npm metadata/tarball")
+    checks = "2 HTTP 422 rejections" if args.output else "2 saved guard checks (GET only)"
+    print(f"PASS 4 starters, 5 additional submissions and {checks}")
 
 
 if __name__ == "__main__":

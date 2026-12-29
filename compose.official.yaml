@@ -7,12 +7,6 @@ x-core: &core "${SCINTX_CORE_DIR:?Set SCINTX_CORE_DIR to the Eclipse milestone-2
 x-reference: &reference
   SCINTX_REFERENCE_MODE: official
   SCINTX_TOKEN: ""
-x-samples: &samples
-  - type: bind
-    source: ./samples/official.json
-    target: /app/samples/outcomes.json
-    read_only: true
-    bind: {create_host_path: false}
 
 services:
   postgres:
@@ -37,14 +31,6 @@ services:
         target: /app/policy.yaml
         read_only: true
         bind: {create_host_path: false}
-  node:
-    extends: {file: compose.m2.yaml, service: node}
-    environment: *reference
-    volumes: *samples
-  python:
-    extends: {file: compose.m2.yaml, service: python}
-    environment: *reference
-    volumes: *samples
   sample-catalog:
     extends: {file: compose.m2.yaml, service: sample-catalog}
     environment:
@@ -57,6 +43,4 @@ volumes:
   postgres-data: {}
   gateway-data: {}
   java-jobs: {}
-  node-jobs: {}
-  python-jobs: {}
   sample-catalog: {}

@@ -14,6 +14,19 @@ let policy, manifest, examples = [], selected, job, revision = 0, toastTimer
 let submitting = false, assessment, operation, replayTarget
 let strategy = "evaluate_sync"
 
+const lookups = {
+  live: {
+    footer: "Live lookups · results can change",
+    note: "The gateway sends each package name and version to OSV. It also queries OSS Index if the gateway has a token.",
+  },
+  replay: {
+    footer: "Local replay · recorded and synthetic provider responses",
+    note: "Providers answer from recorded and synthetic responses. No live advisory lookup takes place.",
+  },
+}
+const live = () => manifest?.referenceMode === "live"
+const lookup = () => lookups[live() ? "live" : "replay"]
+
 async function request(path, body) {
   const options = !body ? {} : body instanceof FormData ? {method: "POST", body} : {
     method: "POST", body: JSON.stringify(body), headers: {"Content-Type": "application/json"},
@@ -77,7 +90,7 @@ async function gateway(show) {
       <dl>${["health", "ready"].map(key => `<div class="between"><dt><code>client.${key}()</code></dt>
         <dd>${e(status[key]?.status || "unreachable")}</dd></div>`).join("")}</dl>
       <p>${ready ? "The gateway accepts submissions." : "Check that the gateway is running and reachable."}</p>
-      <p>The Java SDK contacts a real gateway. Both providers use local replay, so this demo needs no provider account. A gateway token and credentials for live providers are configured separately.</p>
+      <p>The Java SDK contacts a real gateway. ${manifest ? lookup().note : ""}</p>
       <div class="actions"><button class="btn" data-source="client">See client setup</button>
       <button class="btn" data-source="status">See health checks</button>
       <button class="btn primary" id="recheck">Check again</button></div></div>`)
@@ -87,11 +100,11 @@ async function gateway(show) {
 async function catalog() {
   const [index, registry] = await Promise.all([request("/api/examples"), request("/api/scans")])
   const byId = new Map(registry.scans.map(row => [row.jobId, row]))
-  examples = index.examples.map(row => ({...row, ...byId.get(row.jobId)}))
+  examples = index.examples.map(row => ({...row, ...byId.get(row.jobId), label: row.label}))
 }
 
 function source(name) {
-  const canTryTimeout = manifest.referenceMode !== "official" &&
+  const canTryTimeout = !manifest.referenceMode &&
     ["minimal", "evaluate", "quick_check", "timeout_catches", "timeout", "resume"].includes(name)
   const content = inspector(job, name, selected) + (canTryTimeout
     ? `<div class="experiment"><span>Wait just one second for a slow sample.</span>
@@ -379,18 +392,20 @@ function newSubmission() {
   const purls = manifest.samples.filter(row => row.purl).map(row => row.purl)
   const field = $("#purl")
   field.value = job?.purl || selected?.purl || purls[0] || ""
-  $("#purl-help").textContent = official ? "Choose one of the recorded package URLs." :
+  $("#purl-help").textContent = live() ? "Use a public package with an exact version. The gateway sends it to the live providers." : official ? "Choose one of the recorded package URLs." :
     "Use a versioned URL from the local replay. Other versions may have no recording."
   const select = document.createElement("select")
-  select.setAttribute("aria-label", "Use a recorded package URL")
-  select.add(new Option("Choose a recorded URL…", ""))
+  const choice = live() ? "sample" : "recorded"
+  select.setAttribute("aria-label", `Use a ${choice} package URL`)
+  select.add(new Option(`Choose a ${choice} URL…`, ""))
   const group = (label, urls) => {
     const choices = document.createElement("optgroup")
     choices.label = label
     for (const url of urls) choices.append(new Option(url, url))
     select.append(choices)
   }
-  if (official) group("Recorded packages", purls)
+  if (live()) group("Sample packages", purls)
+  else if (official) group("Recorded packages", purls)
   else {
     group("Recorded advisories", view.recordedPurls)
     group("Synthetic examples", purls)
@@ -545,7 +560,10 @@ document.addEventListener("click", async event => {
       theme()
       break
     case "close": dialog.close(); break
-    case "about": modal("About this demo", $("#limitations").innerHTML); break
+    case "about":
+      modal("About this demo", $("#limitations").innerHTML)
+      $("dialog [data-lookup]").textContent = manifest ? lookup().note : ""
+      break
     case "gateway": case "recheck": gateway(true); break
     case "new": newSubmission(); break
     case "sample": modal("Choose a sample", view.samples(examples, selected.jobId)); break
@@ -595,12 +613,14 @@ try {
     catalog(),
     loadSources().catch(() => {}),
   ])
+  $("#provider-mode").textContent = lookup().footer
+  view.setLive(live())
   if (!examples.length) {
     const scenarios = {allow: "No findings", review: "High severity", deny: "Critical vulnerability", defer: "Partial coverage"}
     examples = manifest.samples.filter(row => row.purl || row.digest).map((row, index) =>
       ({...row, jobId: "recorded-" + index, label: row.label || scenarios[row.action]}))
   }
-  selected = examples.find(row => ["folio-preview", "m2-review"].includes(row.key)) || examples[0]
+  selected = examples.find(row => ["folio-preview", "gson-2.8.5", "m2-review"].includes(row.key)) || examples[0]
   window.addEventListener("hashchange", () => route())
   route()
 } catch (error) {

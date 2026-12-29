@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: EPL-2.0
-"""Check the default registries and SDK conformance in separate Compose projects."""
+"""Check the replay demo and SDK conformance in separate Compose projects."""
 import concurrent.futures
 from functools import partial
 import hashlib
@@ -8,6 +8,7 @@ import json
 import os
 import re
 import secrets
+import shutil
 import subprocess
 import time
 import urllib.error
@@ -20,21 +21,20 @@ GATEWAY = Path(os.environ.get("SCINTX_GATEWAY_DIR", DEMO.parent / "scintx")).res
 SDK_TESTS = Path(os.environ.get("SCINTX_FIXTURES_DIR", DEMO.parent / "scintx-sdk-python/tests")).resolve()
 FIXTURES = SDK_TESTS / "fixtures/m2"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
-# The gateway reports a verdict; each registry chooses its own action from it.
+# The gateway reports a verdict; the registry chooses its own action from it.
 ACTIONS = json.loads((DEMO / "samples" / "conformance-actions.json").read_text())["cases"]
-# OpenJavaesque has no defer action. It reviews what the other registries defer.
-HELD = {"java": "review", "node": "defer", "python": "defer"}
+# OpenJavaesque has no defer action. It reviews those packages.
+HELD = {"java": "review"}
+ENGINE = "docker" if shutil.which("docker") else "podman"
 PROJECT = "scintx-m2-test-" + uuid.uuid4().hex[:10]
 ENV = {**os.environ, "SCINTX_TOKEN": secrets.token_hex(24),
-       "GATEWAY_PORT": "0", "JAVA_PORT": "0", "TYPESCRIPT_PORT": "0", "PYTHON_PORT": "0",
+       "SCINTX_PROVIDERS": "replay", "GATEWAY_PORT": "0", "JAVA_PORT": "0",
        "SCINTX_GATEWAY_DIR": str(GATEWAY), "SCINTX_FIXTURES_DIR": str(SDK_TESTS),
-       "POLL_INTERVAL_MS": "300", "SCINTX_SEED_SAMPLES": "0"}
-PATTERNS = {"java": "registry-polling", "python": "sdk-polling", "node": "npm-polling"}
-LANGUAGES = {"java": ("java", "Java"), "python": ("python", "Python"), "node": ("typescript", "JS/TS")}
-BRANDS = {"java": "OpenJavaesque", "python": "The Pip Stop", "node": "The Node Lode"}
-ACTIVITY = {"java": ["submitted", "registry_poll", "decision"],
-            "python": ["submitted", "sdk_wait", "sdk_callback", "decision"],
-            "node": ["submitted", "snapshot_fetch", "decision"]}
+       "SCINTX_SEED_SAMPLES": "0"}
+PATTERNS = {"java": "registry-polling"}
+LANGUAGES = {"java": ("java", "Java")}
+BRANDS = {"java": "OpenJavaesque"}
+ACTIVITY = {"java": ["submitted", "registry_poll", "decision"]}
 UPLOAD = bytes(range(256)) * 513 + b"\x00\xff\r\n"
 UPLOAD_NAME = "reference-upload.jar"
 UPLOAD_MEDIA = "application/octet-stream"
@@ -93,14 +93,16 @@ def check_decision(job, key):
 
 
 def compose_project(project, env, files, *args, capture=False):
-    cmd = ["docker", "compose", "--env-file", str(DEMO / ".env.example"), "-p", project]
+    if ENV.get("SCINTX_JAVA_SDK_DIR"):
+        files = (*files, "compose.sources.yaml")
+    cmd = [ENGINE, "compose", "--env-file", str(DEMO / ".env.example"), "-p", project]
     for path in files:
         cmd.extend(["-f", str(DEMO / path)])
     return subprocess.run([*cmd, *args], check=True, env=env, stdout=subprocess.PIPE if capture else None,
                           text=True).stdout
 
 
-compose = partial(compose_project, PROJECT, ENV, ("compose.m2.yaml", "tests/compose.sdk.yaml"))
+compose = partial(compose_project, PROJECT, ENV, ("compose.m2.yaml", "compose.replay.yaml", "tests/compose.sdk.yaml"))
 
 
 def endpoint(service, port=3000):
@@ -209,8 +211,6 @@ def run_case(service, case, urls, gateway):
     else:
         require(job["inputKind"] == "purl" and job["purl"] == case["input"]["artifact"]["purl"],
                 f"{service} {case['name']} PURL identity")
-    if service == "node":
-        require(job["completionSource"] == "npm-polling", "Expected npm worker completion")
     print(service, case["name"], snapshot["status"], job["action"], flush=True)
     return job["submissionId"]
 
@@ -225,7 +225,7 @@ def scan_index(base):
 def check_shared_inputs(service, base, manifest, gateway):
     submissions = set()
     require(http(base + "/samples/outcomes.json") == manifest, f"{service}: wrong sample download manifest")
-    algorithm = {"java": "sha256", "node": "sha384", "python": "sha512"}[service]
+    algorithm = "sha256"
     for sample in manifest["samples"]:
         with urllib.request.urlopen(base + "/samples/" + sample["file"], timeout=10) as response:
             archive = response.read()
@@ -268,30 +268,6 @@ def check_shared_inputs(service, base, manifest, gateway):
     return submissions
 
 
-def check_npm(base, gateway):
-    """An accepted npm publish receipt is not permission to serve the package."""
-    name = "scintx-demo-allow"
-    archive = DEMO / "samples" / f"{name}-1.0.0.tgz"
-    before = set(scan_index(base))
-    subprocess.run(["node", str(DEMO / "scripts/npm-publish-sample.mjs"),
-                    str(archive), base + "/npm/"], check=True, timeout=30)
-    added = set(scan_index(base)) - before
-    require(len(added) == 1, "npm publish must create one job")
-    job_id = added.pop()
-    job = wait(lambda: http(base + "/jobs/" + job_id), lambda j: j["status"] == "terminal")
-    snapshot = verify_saved_reports(job, gateway)
-    require(snapshot["artifact"]["contentMeta"]["sha256"] == hashlib.sha256(archive.read_bytes()).hexdigest()
-            and job["action"] == "defer" and not job["visible"]
-            and job["gatewayEvidenceStatus"] == "unavailable", "Unsupported npm publication was allowed")
-    for path in (f"/npm/{name}", f"/npm/{name}/-/{archive.name}"):
-        try:
-            with urllib.request.urlopen(base + path, timeout=10):
-                raise AssertionError(f"Unapproved npm artifact visible at {path}")
-        except urllib.error.HTTPError as error:
-            require(error.code == 404, f"Unexpected npm status {error.code}")
-    print("Verified deferred npm publication hides both metadata and tarball.", flush=True)
-
-
 def check_resets(urls):
     before = {service: set(scan_index(base)) for service, base in urls.items()}
     for service, base in urls.items():
@@ -314,7 +290,7 @@ def check_resets(urls):
                 raise AssertionError(f"{service}: reset left manual job accessible")
         require(http(base + "/api/reset-submissions", {"confirm": True}) == {"removed": 0},
                 f"{service}: repeated reset removed a sample")
-    compose("restart", "java", "node", "python")
+    compose("restart", *before)
     for service, seeds in before.items():
         base = endpoint(service)
         wait(lambda: set(scan_index(base)), lambda ids: ids == seeds)
@@ -358,14 +334,6 @@ def check_sample(service, sample, example, row, job, gateway):
         meta = artifact["contentMeta"]
         require(meta["sizeBytes"] == len(data) and meta["sha256"] == hashlib.sha256(data).hexdigest()
                 and meta["filename"] == sample["file"], f"{key}: gateway received the wrong upload")
-        if service == "python":
-            file = job["releaseFile"]
-            require(file["id"] == job["id"] and file["filename"] == meta["filename"]
-                    and file["size"] == meta["sizeBytes"] and file["sha256Digest"] == meta["sha256"],
-                    f"{key}: persisted release file and gateway content differ")
-            if sample["file"] == "pip_stop_demo-0.0.1-py3-none-any.whl":
-                require(file["project"] == "pip-stop-demo" and file["version"] == "0.0.1",
-                        f"{key}: wrong wheel project or version")
     elif kind == "digest":
         require(artifact["digest"] == sample["digest"], f"{key}: gateway received the wrong digest")
     else:
@@ -416,14 +384,13 @@ def check_seeded_catalogs(urls):
     for service, base in urls.items():
         require((http(base + "/api/examples")["examples"], scan_index(base)) == before[service],
                 f"{service}: recreating the seeder changed or duplicated saved jobs")
-    print(f"{len(all_jobs)} seeded jobs passed across all three catalogs; IDs remained stable after recreation.")
-
+    print(f"{len(all_jobs)} seeded jobs passed; IDs remained stable after recreation.")
 
     return len(all_jobs)
 
 
 def check_default_recordings():
-    """Apply the Eclipse reference assertions to the default demo before switching fixtures."""
+    """Apply the Eclipse reference assertions to the replay demo before switching fixtures."""
     spec = importlib.util.spec_from_file_location("official_reference", DEMO / "tests/official_reference.py")
     official = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(official)
@@ -455,8 +422,8 @@ def check_default_recordings():
                     and listings[0]["submissionId"] == allowed["submissionId"]
                     and listings[0]["purl"] == official.INPUTS["allow"]["purl"],
                     f"{service} default catalog must list only the approved release")
-        require(len(submissions) == 12, "Expected four distinct reference submissions per registry")
-        print("Default demo matched the Eclipse reference reports and publication actions in all three registries.",
+        require(len(submissions) == 4 * len(PATTERNS), "Expected four distinct reference submissions")
+        print("Replay demo matched the Eclipse reference reports and publication actions.",
               flush=True)
         return outcomes
     finally:
@@ -557,36 +524,19 @@ def run(measurements=None):
         expected = sum(c["providerCalls"][name] for c in cases) * len(PATTERNS)
         require(counts[name] == expected, f"{name} request count {counts[name]} != {expected}")
     require(counts["unmatched"] == 0, "Unexpected provider request")
-    print(f"{len(ids)} accepted jobs across three registries plus three private rejections.", flush=True)
-    # Leave a durable receipt pending, then resume it from the worker's startup scan.
-    ENV["POLL_INTERVAL_MS"] = "600000"
-    compose("up", "-d", "--no-deps", "--wait", "node")
-    node = endpoint("node")
-    receipt = http(node + "/jobs", {"purl": "pkg:npm/left-pad@1.3.0"})
-    path = "/jobs/" + receipt["id"]
-    wait(lambda: http(gateway + "/v1/submissions/" + receipt["submissionId"],
-                      headers={"Authorization": "Bearer " + ENV["SCINTX_TOKEN"]}),
-         lambda s: s["status"] == "completed")
-    require(http(node + path)["status"] == "pending", "Expected pending receipt before restart")
-    previous = provider_counts()
-    ENV["POLL_INTERVAL_MS"] = "300"
-    compose("up", "-d", "--no-deps", "--wait", "node")
-    urls["node"] = endpoint("node")
-    recovered = wait(lambda: http(urls["node"] + path), lambda j: j["status"] == "terminal")
-    require(recovered["action"] == "allow" and recovered["submissionId"] == receipt["submissionId"]
-            and [e["kind"] for e in recovered["activity"]] == ACTIVITY["node"]
-            and provider_counts() == previous, "Restart lost a receipt or duplicated provider work")
-    verify_saved_reports(recovered, gateway)
-    print("Node resumed the saved submission without a duplicate scan.", flush=True)
-    results["node_resume"] = recovered["submissionId"] == receipt["submissionId"]
+    print(f"{len(ids)} accepted jobs plus {outcomes.count(None)} private rejection.", flush=True)
     ENV["SCINTX_TEST_POLICY"] = POLICY
     compose("up", "-d", "--no-deps", "--wait", "gateway")
     gateway = endpoint("gateway", 8080)
+    # The new container can have another address. Java caches the old one for 30 seconds.
+    compose("restart", *urls)
+    urls = {service: endpoint(service) for service in urls}
+    for base in urls.values():
+        wait(lambda: http(base + "/healthz"), lambda _: True)
     results["seeded"] = check_seeded_catalogs(urls)
     seeded = provider_counts()
-    # Nineteen catalog PURLs, and two extra attempts per provider for the
-    # intentionally unavailable npm package.
-    require(seeded == {"osv": previous["osv"] + 21, "ossindex": previous["ossindex"] + 21,
+    # The catalog has seven package URLs. The archive never reaches a provider.
+    require(seeded == {"osv": counts["osv"] + 7, "ossindex": counts["ossindex"] + 7,
                        "unmatched": 0}, f"Unexpected catalog provider totals: {seeded}")
     manifest = json.loads((DEMO / "samples" / "outcomes.json").read_text(encoding="utf-8"))
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:
@@ -594,8 +544,6 @@ def run(measurements=None):
         submissions = set().union(*(task.result() for task in runs))
     results["sample_submissions"] = len(submissions)
     require(len(submissions) == len(urls) * len(manifest["samples"]) * 3, "Missing shared submission")
-    check_npm(urls["node"], gateway)
-    results["npm_private"] = True
     check_resets(urls)
     results["reset_persistence"] = True
     expected = len(urls) * len(manifest["samples"])
