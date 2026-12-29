@@ -26,7 +26,17 @@ services:
   java:
     extends: {file: compose.m2.yaml, service: java}
     environment: *reference
-    volumes: *samples
+    volumes:
+      - type: bind
+        source: ./samples/official.json
+        target: /app/samples/outcomes.json
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: "${SCINTX_CORE_DIR}/policies/baseline-security.yaml"
+        target: /app/policy.yaml
+        read_only: true
+        bind: {create_host_path: false}
   node:
     extends: {file: compose.m2.yaml, service: node}
     environment: *reference

@@ -7,21 +7,26 @@ COPY --from=fixtures reference/provider_fixtures.py /reference/tests/reference/
 COPY --from=fixtures fixtures/m2/provider-exchanges.json /reference/tests/fixtures/m2/
 COPY --from=m2 test/e2e/testdata/*_npm_lodash_4.17.20.json test/e2e/testdata/*_maven_log4j_core_2.14.1.json /m2/
 
-FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS java-source
+FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS java-tools
+FROM java-tools AS java-source
 WORKDIR /sdk
 COPY --from=sdk pom.xml LICENSE ./
 COPY --from=sdk src/main ./src/main
 RUN --mount=type=cache,target=/root/.m2 mvn -q -DskipTests package && cp target/*-all.jar /sdk.jar
-FROM scratch AS java-package
+COPY backends/java/SdkExcerpts.java ./
+RUN java -cp /sdk.jar SdkExcerpts.java src/main/java /sdk-symbols.json
+FROM java-tools AS java-package
 COPY --from=sdk /*-all.jar /sdk.jar
+# A standalone package has no matching source tree to quote.
+RUN echo '{}' > /sdk-symbols.json
 FROM java-${SDK_INPUT} AS java-sdk
-FROM maven:3.9.11-eclipse-temurin-17@sha256:e4a7ace3dc0d645ed97f8d9ad0b0d3f0b14fa8d150138f27f116d7105a639b82 AS java
+FROM java-tools AS java
 WORKDIR /app
-COPY --from=java-sdk /sdk.jar ./
-COPY backends/java/m2/Registry.java .
-RUN javac -cp sdk.jar Registry.java && mkdir /data && chown 10001 /data
+COPY --from=java-sdk /sdk.jar /sdk-symbols.json ./
+COPY backends/java/m2/Registry.java backends/java/m2/GatewayReview.java backends/java/m2/DecisionMapping.java backends/java/m2/PolicyFile.java ./
+RUN javac -encoding UTF-8 -cp sdk.jar *.java && mkdir /data && chown 10001 /data
 COPY samples/outcomes.json samples/scintx-demo-*.tgz ./samples/
-COPY ui/m2/registry.html ui/m2/activity.mjs ui/m2/catalog.mjs ui/m2/registry.css ./
+COPY ui/openjavaesque/ ./
 USER 10001
 ENTRYPOINT ["java","-cp","/app/sdk.jar:/app","Registry"]
 
@@ -69,9 +74,10 @@ CMD ["python","server.py"]
 FROM java AS test-java
 COPY --from=sdk tests/fixtures/m2 /fixtures
 COPY samples/conformance-actions.json samples/
-COPY backends/java/m2/RegistryTest.java .
-RUN javac -encoding UTF-8 -cp sdk.jar:. -d /tmp RegistryTest.java
-ENTRYPOINT ["java","-cp","sdk.jar:.:/tmp","RegistryTest","/fixtures","/tmp/jobs","samples/conformance-actions.json"]
+COPY policies/package-publication.yaml policies/
+COPY backends/java/m2/RegistryTest.java backends/java/m2/DecisionTest.java ./
+RUN javac -encoding UTF-8 -cp sdk.jar:. -d /tmp RegistryTest.java DecisionTest.java
+ENTRYPOINT ["java","-cp","sdk.jar:.:/tmp","RegistryTest","/fixtures","/tmp/jobs","samples/conformance-actions.json","policies/package-publication.yaml"]
 
 FROM node AS test-node
 COPY --from=sdk tests/fixtures/m2 fixtures/m2/

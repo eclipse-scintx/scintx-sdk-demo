@@ -138,13 +138,15 @@ class SeederTests(unittest.TestCase):
         for name, items in manifest.items():
             self.assertEqual(len(items), 8)
             self.assertEqual(len({item["key"] for item in items}), 8)
-            self.assertEqual({item["action"] for item in items}, {"allow", "deny", "review", "defer"})
+            actions = {"allow", "deny", "review"} | (set() if name == "java" else {"defer"})
+            self.assertEqual({item["action"] for item in items}, actions)
             prepared = [seeder.artifact(item, samples) for item in items]
-            self.assertEqual([kind for kind, *_ in prepared].count("purl"), 6)
             file_info, = [identity for kind, identity, *_ in prepared if kind == "content"]
-            digest, = [identity for kind, identity, *_ in prepared if kind == "digest"]
+            digests = [identity for kind, identity, *_ in prepared if kind == "digest"]
+            self.assertEqual(len(digests), 0 if name == "java" else 1)
             data = (samples / file_info["filename"]).read_bytes()
-            self.assertEqual(digest["value"], hashlib.new(digest["algorithm"], data).hexdigest(), name)
+            for digest in digests:
+                self.assertEqual(digest["value"], hashlib.new(digest["algorithm"], data).hexdigest(), name)
 
     def test_official_inputs_and_starter_jobs_survive_restart(self):
         self.samples = DEMOS / "samples"
@@ -158,13 +160,17 @@ class SeederTests(unittest.TestCase):
         for name in ("java", "node", "python"):
             inputs = [(seeder.artifact(sample, self.samples)[1], sample["action"], sample["status"])
                       for sample in manifest[name]]
-            self.assertEqual(inputs, expected)
+            wanted = [(identity, "review" if name == "java" and action == "defer" else action, status)
+                      for identity, action, status in expected]
+            self.assertEqual(inputs, wanted)
 
         def gateway(host, method, path, *args):
             status, job = self.registries.request(host, method, path, *args)
             if method == "GET" and job.get("purl"):
                 action = next(a for purl, a, _ in expected if purl == job["purl"])
                 job = {**job, "action": action, "visible": action == "allow"}
+            elif method == "GET" and host == "java:3000":
+                job = {**job, "action": "review"}
             return status, job
 
         with patch.dict(seeder.os.environ, SCINTX_REFERENCE_MODE="official"):
@@ -172,7 +178,8 @@ class SeederTests(unittest.TestCase):
             self.run_seeder(gateway)
         self.assertEqual(len(self.registries.posts), 12)
         for name in ("java", "node", "python"):
-            self.assertEqual([row["action"] for row in self.rows(name)], ["allow", "review", "deny", "defer"])
+            last = "review" if name == "java" else "defer"
+            self.assertEqual([row["action"] for row in self.rows(name)], ["allow", "review", "deny", last])
 
     def test_official_mode_never_falls_back_to_demo_inputs(self):
         for mode in ("official", "typo"):

@@ -6,7 +6,7 @@ Use Conventional Commits. Sign each commit and add your own sign-off with `git c
 
 ## Integration suite
 
-The [integration runner](tests/m2_reference.py) checks the four shared Eclipse inputs in each registry on a fresh default stack. A second, isolated Compose project runs the SDK conformance cases, including synthetic malware, and tests restart recovery, npm downloads and resets.
+The [integration runner](tests/m2_reference.py) checks the four shared Eclipse inputs in each registry on a fresh default stack. A second, isolated Compose project runs the SDK conformance cases, including synthetic malware, and tests restart recovery, npm downloads and resets. The SDK cases use the gateway's `baseline-security` policy. The sample catalogs use the demo's [publication policy](docs/M2-REFERENCE.md#gateway-policy-report).
 
 The runner uses Python on the host to control Docker. Export `SCINTX_GATEWAY_DIR` pointing to a local gateway checkout and `SCINTX_FIXTURES_DIR` pointing to the Python SDK's `tests` directory. Choose the [matching revisions](docs/M2-REFERENCE.md#matching-source-revisions). Run `python tests/m2_reference.py` from the demo root. Export any [local source overrides](docs/M2-REFERENCE.md#use-local-sources-for-development) in the same shell.
 

@@ -37,7 +37,8 @@ class OfficialReferenceTests(unittest.TestCase):
                     "purl": reference.INPUTS.get(action, {}).get("purl"), "action": action,
                     "visible": action == "allow"}
 
-        starters = [job("starter-" + action, action) for action in reference.INPUTS]
+        starters = [{**job("starter-" + case, case), "action": reference.registry_action("java", case)}
+                    for case in reference.INPUTS]
         prior = [job("previous", "allow"), job("private", "deny")]
         allowed = [prior[0], starters[0], job("allow", "allow")]
         listing = {"packages": allowed}

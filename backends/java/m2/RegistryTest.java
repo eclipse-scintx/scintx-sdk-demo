@@ -6,6 +6,8 @@ import com.sun.net.httpserver.HttpServer;
 import org.eclipse.scintx.sdk.Artifact.PurlArtifact;
 import org.eclipse.scintx.sdk.Config;
 import org.eclipse.scintx.sdk.ScintxClient;
+import org.eclipse.scintx.sdk.Submission;
+import org.eclipse.scintx.sdk.WaitOptions;
 import java.io.*;
 import java.net.*;
 import java.net.http.*;
@@ -16,6 +18,7 @@ import java.util.*;
 import java.util.concurrent.*;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
+import java.util.function.Consumer;
 
 /**
  * Standalone regression with SDK fixtures, an empty scratch directory and expected registry actions.
@@ -39,38 +42,16 @@ public final class RegistryTest {
     x.close();
   }
 
-  /** The rule this registry records: its first blocking violation, or why it deferred. */
-  static String expectedRule(JsonNode report, String action) {
-    for (var v : report.path("violations"))
-      if (action.equals("deny") && !v.path("id").asText().equals("provider-run-incomplete"))
-        return v.path("id").asText();
-      else if (action.equals("defer") && v.path("id").asText().equals("provider-run-incomplete"))
-        return v.path("id").asText();
-    if (action.equals("defer") && report.path("unresolvedRules").size() > 0)
-      return report.path("unresolvedRules").get(0).asText();
-    return null;
-  }
-
-  /** One threat per cited finding of a blocking violation, or one for the rule itself. */
-  static int expectedThreats(JsonNode report, String action) {
-    if (action.equals("defer")) return 1;
-    if (!action.equals("deny")) return 0;
-    int threats = 0;
-    for (var v : report.path("violations")) {
-      if (v.path("id").asText().equals("provider-run-incomplete")) continue;
-      int cited = 0;
-      for (var m : v.path("matches"))
-        for (var e : m.path("evidence")) if (e.hasNonNull("findingId")) cited++;
-      threats += Math.max(cited, 1);
-    }
-    return threats;
+  /** The conformance list is shared. OpenJavaesque reviews what the other registries defer. */
+  static String expectedAction(JsonNode actions, String name) {
+    String shared = actions.required(name).asText();
+    return shared.equals("defer") ? "review" : shared;
   }
 
   private static void checkEvidence(String name, JsonNode terminal, JsonNode job) {
     var rows = job.required("evidence");
     var remaining = new ArrayList<JsonNode>();
     rows.forEach(remaining::add);
-    int findings = 0;
     for (var report : terminal.required("reports")) {
       for (var capability : report.required("capabilities").properties()) {
         for (var entry : capability.getValue().required("checks").properties()) {
@@ -95,13 +76,35 @@ public final class RegistryTest {
             }
           }
           check(row.required("findings").equals(expected), name + " evaluated findings");
-          findings += expected.size();
         }
       }
     }
-    check(rows.isArray() && remaining.isEmpty()
-            && job.at("/scannerResult/findingCount").asInt(-1) == findings,
+    check(rows.isArray() && remaining.isEmpty(),
         name + " each provider check appears exactly once");
+  }
+
+  /** Compare the SDK's local helpers with the recorded outcomes and the original policy report. */
+  private static void checkSummary(JsonNode input, JsonNode report, JsonNode job) {
+    record Findings(int count, String highest, boolean highOrWorse, boolean complete) {}
+    String artifact = input.at("/artifact/purl").asText(input.has("artifact") ? "digest" : "content");
+    var expected = switch (artifact) {
+      case "pkg:npm/lodash@4.17.20" -> new Findings(3, "critical", true, true);
+      case "pkg:npm/left-pad@1.3.0" -> new Findings(0, null, false, true);
+      case "pkg:pypi/ruamel.yaml@0.16.0" -> new Findings(1, "medium", false, true);
+      case "pkg:npm/oss-http401@1.0.0", "pkg:npm/osv-http500-oss-http500@1.0.0", "digest", "content" ->
+          new Findings(0, null, false, false);
+      default -> throw new AssertionError("Missing helper expectations for " + artifact);
+    };
+    var summary = JSON.createObjectNode()
+        .put("findings", expected.count())
+        .put("highestSeverity", expected.highest())
+        .put("highOrWorse", expected.highOrWorse())
+        .put("completeCoverage", expected.complete())
+        .put("policyVerdict", report.required("policyVerdict").asText().toUpperCase(Locale.ROOT))
+        .put("evidenceStatus", report.required("evidenceStatus").asText().toUpperCase(Locale.ROOT));
+    for (String field : List.of("violations", "annotations", "unresolvedRules"))
+      summary.put(field, report.path(field).size());
+    check(job.required("summary").equals(summary), artifact + " SDK helpers: " + job.get("summary"));
   }
 
   private static HttpRequest fixtureRequest(String url, JsonNode input) throws IOException {
@@ -153,7 +156,7 @@ public final class RegistryTest {
     try (var gateway =
         new ScintxClient(
             Config.local("http://127.0.0.1:" + server.getAddress().getPort()))) {
-      var app = new Registry(gateway, Files.createDirectories(data), null);
+      var app = new Registry(gateway, null, Files.createDirectories(data), null);
       registry.createContext("/", app::route);
       registry.start();
       String url = "http://127.0.0.1:" + registry.getAddress().getPort() + "/jobs";
@@ -198,7 +201,7 @@ public final class RegistryTest {
         check(requests.equals(List.of("POST /v1/submissions", resource, resource + "/policy-report")),
             name + " one submission, poll and policy read");
         var report = read(base, c.path("policyReport").asText());
-        String expected = actions.required(name).asText();
+        String expected = expectedAction(actions, name);
         check(done.required("snapshot").equals(terminal)
                 && done.required("gatewayStatus").equals(terminal.required("status"))
                 && report.equals(terminal.required("policyReport"))
@@ -206,30 +209,25 @@ public final class RegistryTest {
             name + " complete authoritative snapshot and gateway default policy");
         check(done.path("action").asText().equals(expected), name + ": " + done.path("action"));
         check(done.path("visible").booleanValue() == expected.equals("allow"), name + " visibility");
+        String verdict = c.path("expectedPolicyVerdict").asText();
         check(
-            done.path("scanStatus").asText().equals(
-                Map.of("allow", "PASSED", "review", "QUARANTINED", "deny", "REJECTED", "defer", "ERRORED")
-                    .get(expected)),
-            name + " registry scan status");
-        check(
-            done.path("scannerStatus").asText().equals(expected.equals("defer") ? "FAILED" : "COMPLETED"),
-            name + " poll status");
-        check(
-            done.path("gatewayPolicyVerdict").asText().equals(c.path("expectedPolicyVerdict").asText())
+            done.path("gatewayPolicyVerdict").asText().equals(verdict)
                 && done.path("gatewayEvidenceStatus").asText().equals(c.path("expectedEvidenceStatus").asText())
                 && done.path("policyReport").equals(report)
-                && Objects.equals(done.path("rule").textValue(), expectedRule(report, expected))
                 && !done.path("reason").asText().isBlank(),
             name + " gateway policy report");
-        var result = done.path("scannerResult");
+        var decision = done.required("decision");
         check(
-            result.path("type").asText().equals("SCINTX")
-                && result.path("threats").size() == expectedThreats(report, expected)
-                && result.path("malicious").booleanValue() == expected.equals("deny")
-                && result.path("reportCount").asInt()
-                    == terminal.path("reports").size(),
-            name + " scanner threats");
+            decision.path("byVerdict").asText().equals(
+                    Map.of("satisfied", "allow", "violated", "deny", "undetermined", "review").get(verdict))
+                && decision.path("action").asText().equals(expected)
+                && decision.path("rule").equals(done.path("rule"))
+                && decision.path("reason").equals(done.path("reason"))
+                && decision.path("at").asText().endsWith("Z"),
+            name + " keeps the verdict apart from the registry decision: " + decision);
+        check(!done.at("/policyRules/available").asBoolean(true), name + " has no policy file to explain");
         checkEvidence(name, terminal, done);
+        checkSummary(input, report, done);
         checked++;
       }
       check(checked == 7 && checked == actions.size() && rejected == 1, "every manifest case");
@@ -237,23 +235,6 @@ public final class RegistryTest {
       registry.stop(0);
       server.stop(0);
     }
-    record Fake(boolean required, boolean enforces) implements Registry.Scanner {
-      public String getScannerType() { return "FAKE"; }
-      public boolean isRequired() { return required; }
-      public boolean enforcesThreats() { return enforces; }
-      public boolean isAsync() { return true; }
-      public Invocation startScan(Command c) { throw new UnsupportedOperationException(); }
-      public PollStatus pollStatus(Submission s) { throw new UnsupportedOperationException(); }
-      public Result fetchResults(Submission s) { throw new UnsupportedOperationException(); }
-    }
-    var threat = List.of(new Registry.Scanner.Threat("t", "d", "HIGH"));
-    var required = new Fake(true, true);
-    check(Registry.completeScan(required, Registry.Scanner.PollStatus.FAILED, null) == Registry.ScanStatus.ERRORED, "required failure errors");
-    check(Registry.completeScan(new Fake(false, true), Registry.Scanner.PollStatus.FAILED, null) == Registry.ScanStatus.PASSED, "optional failure passes");
-    check(Registry.completeScan(required, Registry.Scanner.PollStatus.COMPLETED, Registry.Scanner.Result.clean()) == Registry.ScanStatus.PASSED, "clean passes");
-    check(Registry.completeScan(required, Registry.Scanner.PollStatus.COMPLETED, Registry.Scanner.Result.withThreats(threat)) == Registry.ScanStatus.QUARANTINED, "threats quarantine");
-    check(Registry.completeScan(required, Registry.Scanner.PollStatus.COMPLETED, Registry.Scanner.Result.of(threat, "s", true)) == Registry.ScanStatus.REJECTED, "malicious rejects");
-    check(Registry.completeScan(new Fake(true, false), Registry.Scanner.PollStatus.COMPLETED, Registry.Scanner.Result.withThreats(threat)) == Registry.ScanStatus.PASSED, "warning-only threats pass");
   }
 
   private static byte[] multipart(String boundary, String name, String filename, byte[] data)
@@ -283,7 +264,7 @@ public final class RegistryTest {
     var wire = new AtomicReference<byte[]>();
     var wireType = new AtomicReference<String>();
     var post = new AtomicInteger();
-    String boundary = "Demo-boundary", filename = "release café;v1.vsix";
+    String boundary = "Demo-boundary", filename = "release café;v1.jar";
     byte[] payload = new byte[65536 + 100];
     new Random(7).nextBytes(payload);
     byte[] lookalike =
@@ -329,14 +310,14 @@ public final class RegistryTest {
         new ScintxClient(
             Config.local("http://127.0.0.1:" + upstream.getAddress().getPort()))) {
       Files.createDirectories(data);
-      Path ui = data.resolve("registry.html");
+      Path ui = Files.createDirectory(data.resolve("ui")).resolve("registry.html");
       Files.writeString(
           ui,
           "<html data-lang='__REGISTRY_LANGUAGE__'"
               + " data-mode='__REGISTRY_MONITOR__'><title>__REGISTRY_BRAND__</title><h1>__REGISTRY_NAME__"
               + " at __REGISTRY_BRAND__</h1></html>");
       Path catalog = Files.createDirectory(data.resolve("catalog"));
-      var app = new Registry(files -> new Registry.ScintxScanner(gateway, files), data, ui, catalog);
+      var app = new Registry(gateway, null, data, ui, catalog, data.resolve("samples"));
       http.createContext("/", app::route);
       http.start();
       String origin = "http://127.0.0.1:" + http.getAddress().getPort();
@@ -368,17 +349,24 @@ public final class RegistryTest {
                   .equals("text/plain; charset=utf-8")
               && source.body().contains("public final class Registry {"),
           "fixed Java source");
-      String snippetSource = source.body().replace("\r\n", "\n");
-      for (String id : List.of(
-          "imports", "client", "shutdown", "scanner_contract", "input", "upload", "scanner",
-          "submit", "receipt", "registry_poll", "scan_job", "policy_read", "fetch_results",
-          "decision", "verify", "visibility")) {
-        int begin = snippetSource.indexOf("// snippet:start " + id + "\n");
-        int end = snippetSource.indexOf("// snippet:end " + id + "\n");
-        check(begin >= 0 && end > begin
-            && begin == snippetSource.lastIndexOf("// snippet:start " + id + "\n")
-            && end == snippetSource.lastIndexOf("// snippet:end " + id + "\n"),
-            "paired snippet markers for " + id);
+      for (var file : Map.of(
+          "registry", List.of("client", "shutdown", "input", "upload", "receipt", "quick_check", "timeout",
+              "scan_job", "verify", "visibility"),
+          "gateway", List.of("imports", "submit", "evaluate_sync", "evaluate", "run_scan", "handle_wait",
+              "background", "resume", "aggregate", "registry_poll", "poll_once", "policy_read",
+              "summary", "policy", "evidence", "status"),
+          "decision", List.of("decision", "annotations"),
+          "policy", List.of("rule_marks")).entrySet()) {
+        var request = HttpRequest.newBuilder(URI.create(origin + "/api/" + file.getKey() + "-source")).build();
+        String snippets = client.send(request, HttpResponse.BodyHandlers.ofString()).body().replace("\r\n", "\n");
+        for (String id : file.getValue()) {
+          int begin = snippets.indexOf("// snippet:start " + id + "\n");
+          int end = snippets.indexOf("// snippet:end " + id + "\n");
+          check(begin >= 0 && end > begin
+              && begin == snippets.lastIndexOf("// snippet:start " + id + "\n")
+              && end == snippets.lastIndexOf("// snippet:end " + id + "\n"),
+              "paired snippet markers for " + id);
+        }
       }
       check(
           client
@@ -430,7 +418,7 @@ public final class RegistryTest {
             "browser reads leave activity unchanged");
       }
       check(
-          persisted.path("action").asText().equals("defer")
+          persisted.path("action").asText().equals("review")
               && !persisted.path("visible").asBoolean()
               && persisted.path("filename").asText().equals(filename),
           "unsupported upload terminal decision");
@@ -530,12 +518,12 @@ public final class RegistryTest {
         var newest = app.listedScans().at("/scans/0");
         check(newest.path("jobId").equals(created.path("id")) && newest.path("digest").equals(expectedDigest)
             && newest.path("label").asText().equals(input.getKey() + ":" + value.toLowerCase(Locale.ROOT))
-            && newest.path("gatewayStatus").asText().equals("failed") && newest.path("action").asText().equals("defer")
+            && newest.path("gatewayStatus").asText().equals("failed") && newest.path("gatewayPolicyVerdict").asText().equals("undetermined") && newest.path("action").asText().equals("review")
             && !newest.path("visible").asBoolean() && newest.path("updatedAt").asText().endsWith("Z")
             && app.listedPackages().path("packages").isEmpty(), "newest terminal private digest remains in scan index only");
         check(
             done.path("digest").equals(expectedDigest)
-                && done.path("action").asText().equals("defer"),
+                && done.path("action").asText().equals("review"),
             "digest survives terminal decision");
         for (String invalid :
             List.of(
@@ -562,7 +550,7 @@ public final class RegistryTest {
         check(!files.iterator().hasNext(), "finished spools removed");
       }
       Files.createFile(data.resolve("upload-orphan.multipart"));
-      new Registry(gateway, data, ui);
+      new Registry(gateway, null, data, ui);
       check(!Files.exists(data.resolve("upload-orphan.multipart")), "interrupted spool removed");
     } finally {
       http.stop(0);
@@ -575,9 +563,13 @@ public final class RegistryTest {
     var text = HttpResponse.BodyHandlers.ofString();
     for (var asset :
         List.of(
-            new Asset("activity.mjs", "text/javascript", "export const activity = true;"),
-            new Asset("catalog.mjs", "text/javascript", "export const catalog = [];"),
-            new Asset("registry.css", "text/css", "body { margin: 0; }"))) {
+            new Asset("workbench.mjs", "text/javascript", "export const workbench = true;"),
+            new Asset("source.mjs", "text/javascript", "export const source = true;"),
+            new Asset("sdk-preview.mjs", "text/javascript", "export const preview = true;"),
+            new Asset("sdk-symbols.json", "application/json", "{}"),
+            new Asset("views.mjs", "text/javascript", "export const views = true;"),
+            new Asset("icons.mjs", "text/javascript", "export const icons = true;"),
+            new Asset("workbench.css", "text/css", "body { margin: 0; }"))) {
       Files.writeString(ui.resolveSibling(asset.name()), asset.body());
       var request = HttpRequest.newBuilder(URI.create(origin + "/" + asset.name())).build();
       var response = client.send(request, text);
@@ -587,7 +579,7 @@ public final class RegistryTest {
           "content type for " + asset.name());
     }
     Files.writeString(ui.resolveSibling("other.mjs"), "unlisted");
-    for (String path : List.of("/other.mjs", "/activity.mjs?path=other.mjs")) {
+    for (String path : List.of("/other.mjs", "/catalog.mjs", "/activity.mjs", "/workbench.mjs?path=other.mjs")) {
       var request = HttpRequest.newBuilder(URI.create(origin + path)).build();
       check(client.send(request, text).statusCode() == 404, "unknown asset " + path);
     }
@@ -660,38 +652,34 @@ public final class RegistryTest {
     var releasePoll = new CountDownLatch(1);
     var releaseReceipts = new CountDownLatch(1);
     var heldPoll = new AtomicReference<String>();
-    java.util.function.Function<Registry.ScannerFileProvider, Registry.Scanner> scanner =
-        files -> new Registry.Scanner() {
-      private void hold(CountDownLatch release) throws InterruptedException {
-        started.countDown();
-        check(release.await(15, TimeUnit.SECONDS), "timed out waiting for reset");
-      }
-      public String getScannerType() { return "HELD"; }
-      public boolean isRequired() { return true; }
-      public boolean enforcesThreats() { return true; }
-      public boolean isAsync() { return true; }
-      public Invocation startScan(Command command) throws Registry.ScannerException {
-        String purl = ((PurlArtifact) files.getExtensionFile(command.extensionVersionId())).purl();
-        try {
-          if (purl.contains("held-")) hold(releaseReceipts);
-        } catch (InterruptedException ex) {
-          throw new Registry.ScannerException("interrupted", ex);
+    var receipt = read(base, "cases/02-clean-package.receipt.json");
+    var clean = read(base, "cases/02-clean-package.terminal.json");
+    String recorded = receipt.path("id").asText();
+    var purls = new ConcurrentHashMap<String, String>();
+    var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    var upstreamThreads = Executors.newCachedThreadPool();
+    upstream.setExecutor(upstreamThreads);
+    upstream.createContext("/v1/submissions", x -> {
+      try {
+        boolean create = x.getRequestMethod().equals("POST");
+        String path = x.getRequestURI().getPath();
+        String id = create ? "submission-" + UUID.randomUUID().toString().replace("-", "") : path.split("/")[3];
+        if (create) purls.put(id, JSON.readTree(x.getRequestBody().readAllBytes()).at("/artifact/purl").asText());
+        boolean hold = create ? purls.get(id).contains("held-") : id.equals(heldPoll.get());
+        if (hold) {
+          started.countDown();
+          check((create ? releaseReceipts : releasePoll).await(15, TimeUnit.SECONDS), "timed out waiting for reset");
         }
-        return new Invocation.Submitted(new Submission(UUID.randomUUID().toString(), Map.of()));
+        JsonNode body = create ? receipt : path.endsWith("/policy-report") ? clean.get("policyReport") : clean;
+        reply(x, create ? 202 : 200, JSON.readTree(body.toString().replace(recorded, id)
+            .replace(receipt.at("/artifact/purl").asText(), purls.get(id))));
+      } catch (InterruptedException stopped) {
+        x.close();
       }
-      public PollStatus pollStatus(Submission submission) throws Registry.ScannerException {
-        try {
-          if (submission.externalJobId().equals(heldPoll.get())) hold(releasePoll);
-        } catch (InterruptedException ex) {
-          throw new Registry.ScannerException("interrupted", ex);
-        }
-        return PollStatus.COMPLETED;
-      }
-      public Result fetchResults(Submission submission) {
-        return Result.of(List.of(), "clean", false);
-      }
-    };
-    var app = new Registry(scanner, data, null, catalog, samples);
+    });
+    upstream.start();
+    var gateway = new ScintxClient(Config.local("http://127.0.0.1:" + upstream.getAddress().getPort()));
+    var app = new Registry(gateway, null, data, null, catalog, samples);
     var threads = Executors.newCachedThreadPool();
     var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
     server.setExecutor(threads);
@@ -735,7 +723,7 @@ public final class RegistryTest {
       var polling = threads.submit(app::tick);
       var userPost = client.sendAsync(heldUser.build(), text);
       var seedPost = client.sendAsync(heldSeed.header("X-Scintx-Seed", token).build(), text);
-      check(started.await(10, TimeUnit.SECONDS), "both creates and poll reached the scanner");
+      check(started.await(10, TimeUnit.SECONDS), "both creates and poll reached the gateway");
       var response = client.send(reset, text);
       check(response.statusCode() == 200 && JSON.readTree(response.body()).path("removed").asInt() == 3,
           "reset removes the completed, polling and unacknowledged user submissions");
@@ -754,7 +742,7 @@ public final class RegistryTest {
         var old = HttpRequest.newBuilder(URI.create(origin + "/jobs/" + erased.path("id").textValue())).build();
         check(client.send(old, text).statusCode() == 404, "removed jobs are no longer addressable");
       }
-      var reopened = new Registry(scanner, data, null, catalog, samples);
+      var reopened = new Registry(gateway, null, data, null, catalog, samples);
       Set<String> remaining = new HashSet<>();
       reopened.listedScans().path("scans").forEach(scan -> remaining.add(scan.path("jobId").textValue()));
       check(remaining.equals(Set.of(legacy.path("id").textValue(), newSeedId)),
@@ -770,6 +758,9 @@ public final class RegistryTest {
       releaseReceipts.countDown();
       server.stop(0);
       threads.shutdownNow();
+      upstream.stop(0);
+      upstreamThreads.shutdownNow();
+      gateway.close();
     }
   }
 
@@ -817,11 +808,11 @@ public final class RegistryTest {
                 .timeout(Duration.ofSeconds(3))
                 .maxRetries(0)
                 .build())) {
-      var registry = new Registry(gateway, data, null);
+      var registry = new Registry(gateway, null, data, null);
       var job = registry.submit("pkg:npm/test@1");
       String file = job.path("id").asText() + ".json";
       registry.tick();
-      new Registry(gateway, data, null).tick();
+      new Registry(gateway, null, data, null).tick();
       check(reads.get() == 1 && read(data, file).path("status").asText().equals("error"),
           "401 stops polling permanently");
       mode.set("transient");
@@ -836,7 +827,7 @@ public final class RegistryTest {
       var retry = read(data, file);
       retry.put("retryAt", 0);
       Files.write(data.resolve(file), JSON.writeValueAsBytes(retry));
-      new Registry(gateway, data, null).tick();
+      new Registry(gateway, null, data, null).tick();
       var saved = read(data, file);
       var history = saved.path("activity");
       check(
@@ -867,7 +858,7 @@ public final class RegistryTest {
                 && !events.toString().contains("arbitrary-gateway-text"),
             "truthful create error: " + path);
       }
-      var restarted = new Registry(gateway, data, null);
+      var restarted = new Registry(gateway, null, data, null);
       restarted.tick();
       check(reads.get() == 3, "an unusable body never causes a poll after restart");
       mode.set("conflicting-header");
@@ -877,6 +868,180 @@ public final class RegistryTest {
           "the saved submission ID comes from the 202 body");
     } finally {
       server.stop(0);
+    }
+  }
+
+  private static JsonNode send(HttpClient client, String origin, String path, String body, int status)
+      throws Exception {
+    var request = body == null
+        ? HttpRequest.newBuilder(URI.create(origin + path)).build() : jsonPost(origin + path, body).build();
+    var response = client.send(request, HttpResponse.BodyHandlers.ofString());
+    check(response.statusCode() == status, path + " returned " + response.statusCode() + ": " + response.body());
+    return JSON.readTree(response.body());
+  }
+
+  /** Run each alternative SDK example against the same receipt, scan and reports. */
+  private static void sdkExamples(Path base) throws Exception {
+    var receipt = read(base, "cases/02-clean-package.receipt.json");
+    var clean = read(base, "cases/02-clean-package.terminal.json");
+    var current = new AtomicReference<>(clean);
+    String id = receipt.required("id").asText();
+    String create = "POST /v1/submissions";
+    String fetch = "GET /v1/submissions/" + id;
+    String policy = fetch + "/policy-report";
+    String aggregate = fetch + "/aggregate-report";
+    var steps = Collections.synchronizedList(new ArrayList<String>());
+    var server = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    server.createContext("/v1/submissions", x -> {
+      String request = x.getRequestMethod() + " " + x.getRequestURI().getPath();
+      steps.add(request);
+      if (request.equals(create)) reply(x, 202, receipt);
+      else if (request.equals(fetch)) reply(x, 200, current.get());
+      else if (request.equals(policy)) reply(x, 200, clean.required("policyReport"));
+      else if (request.equals(aggregate)) reply(x, 200, clean.required("aggregateReport"));
+      else reply(x, 404, Map.of());
+    });
+    server.start();
+    try (var client = new ScintxClient(Config.local("http://127.0.0.1:" + server.getAddress().getPort()))) {
+      var gateway = new GatewayReview(client);
+      var artifact = new PurlArtifact(receipt.at("/artifact/purl").asText());
+      var wait = new WaitOptions(Duration.ofSeconds(5), Duration.ofMillis(10));
+      var expected = gateway.evaluateSync(artifact);
+      check(expected.submission().wire().equals(clean)
+          && expected.policy().wire().equals(clean.required("policyReport"))
+          && expected.aggregate().wire().equals(clean.required("aggregateReport"))
+          && steps.equals(List.of(create, fetch, policy, aggregate)), "default evaluation: " + steps);
+
+      steps.clear();
+      check(gateway.runScan(artifact, wait).equals(expected)
+          && steps.equals(List.of(create, fetch, policy, aggregate)), "separate report read: " + steps);
+
+      Consumer<Submission> completed = scan -> {
+        check(scan.wire().equals(clean), "callback receives the terminal submission");
+        steps.add("callback");
+      };
+      steps.clear();
+      check(gateway.handleWait(artifact, wait, completed).equals(expected)
+          && steps.equals(List.of(create, fetch, "callback", policy, aggregate)), "handle callback: " + steps);
+
+      steps.clear();
+      var worker = Executors.newSingleThreadExecutor(task -> {
+        steps.add("worker");
+        return new Thread(task);
+      });
+      try {
+        var assessment = gateway.background(artifact, wait, worker).get(10, TimeUnit.SECONDS);
+        check(assessment.submission().equals(expected.submission()) && assessment.policyReport().equals(expected.policy())
+            && steps.equals(List.of("worker", create, fetch, policy)) && !worker.isShutdown(),
+            "assessment on caller-owned worker: " + steps);
+      } finally {
+        worker.shutdownNow();
+      }
+
+      steps.clear();
+      current.set(receipt.deepCopy().put("status", "running"));
+      var pending = gateway.pollOnce(id, completed);
+      check(pending.snapshot().statusText().equals("running") && pending.policy() == null
+          && steps.equals(List.of(fetch)), "one pending read without callback or policy: " + steps);
+      current.set(clean);
+      var done = gateway.pollOnce(id, completed);
+      check(done.snapshot().equals(expected.submission()) && done.policy().equals(expected.policy())
+          && steps.equals(List.of(fetch, fetch, "callback", policy)), "completion without resubmission: " + steps);
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  /** The one-call check saves nothing. A timeout keeps the ID so the check can resume. */
+  private static void quickChecks(Path base, Path data, Path policyFile) throws Exception {
+    var receipt = read(base, "cases/02-clean-package.receipt.json");
+    var clean = read(base, "cases/02-clean-package.terminal.json");
+    // The recorded report with this demo's policy, a violation and an annotation it matched.
+    var report = (ObjectNode) clean.get("policyReport");
+    report.put("policyVerdict", "violated");
+    ((ObjectNode) report.required("policy")).put("id", "package-publication");
+    report.putArray("violations").addObject().put("id", "critical-vulnerability")
+        .put("description", "Critical").putArray("matches");
+    report.putArray("annotations").addObject().put("id", "needs-review")
+        .put("description", "High").putArray("matches");
+    clean.put("policyVerdict", "violated");
+    if (clean.has("policy")) clean.set("policy", report.get("policy"));
+    var finished = new java.util.concurrent.atomic.AtomicBoolean(true);
+    var lost = new java.util.concurrent.atomic.AtomicBoolean();
+    var posts = new AtomicInteger();
+    var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    upstream.createContext("/v1/submissions", x -> {
+      String path = x.getRequestURI().getPath();
+      if (x.getRequestMethod().equals("POST")) {
+        posts.incrementAndGet();
+        if (lost.get()) {
+          x.getRequestBody().readAllBytes();
+          x.close();
+        } else reply(x, 202, receipt);
+      } else if (path.endsWith("/policy-report")) reply(x, 200, report);
+      else if (path.endsWith("/aggregate-report")) reply(x, 200, clean.get("aggregateReport"));
+      else reply(x, 200, finished.get() ? clean : receipt.deepCopy().put("status", "running"));
+    });
+    upstream.createContext("/healthz", x -> reply(x, 200, Map.of("status", "ok", "instanceId", "demo", "version", "1")));
+    upstream.createContext("/readyz", x -> reply(x, 200, Map.of("status", "ready", "instanceId", "demo")));
+    upstream.start();
+    var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    try (var gateway = new ScintxClient(Config.builder("http://127.0.0.1:" + upstream.getAddress().getPort())
+        .timeout(Duration.ofSeconds(3)).maxRetries(0).build())) {
+      var app = new Registry(gateway, PolicyFile.read(policyFile), Files.createDirectories(data), null);
+      http.createContext("/", app::route);
+      http.start();
+      var client = HttpClient.newHttpClient();
+      String origin = "http://127.0.0.1:" + http.getAddress().getPort();
+      String purl = "{\"purl\":\"pkg:npm/left-pad@1.3.0\"";
+      String id = receipt.path("id").asText();
+      var done = send(client, origin, "/api/check", purl + "}", 200);
+      check(done.path("completed").asBoolean() && done.path("submissionId").asText().equals(id)
+          && done.path("callbackAt").asText().endsWith("Z") && done.path("snapshot").equals(clean)
+          && done.path("policyReport").equals(report) && done.path("gatewayPolicyVerdict").asText().equals("violated")
+          && done.at("/decision/action").asText().equals("deny") && done.at("/summary/findings").asInt(-1) == 0
+          && done.path("providers").size() == clean.at("/aggregateReport/providers").size(), "one-call check: " + done);
+      checkSummary(clean, report, done);
+      check(done.at("/policyRules/available").asBoolean()
+          && done.at("/policyRules/rules/1/mark").asText().equals("matched"), "the matched rule is marked");
+      finished.set(false);
+      var late = send(client, origin, "/api/check", purl + ",\"deadlineMs\":400}", 202);
+      check(!late.path("completed").asBoolean(true) && late.path("submissionId").asText().equals(id)
+          && !late.has("decision") && !late.has("summary") && !late.has("callbackAt")
+          && posts.get() == 2, "a timeout keeps the submission ID: " + late);
+      String resume = "{\"submissionId\":\"" + id + "\",\"deadlineMs\":400}";
+      send(client, origin, "/api/check", resume, 202);
+      finished.set(true);
+      var resumed = send(client, origin, "/api/check", resume, 200);
+      check(resumed.required("summary").equals(done.required("summary"))
+          && resumed.path("decision").equals(done.path("decision")) && !resumed.has("callbackAt")
+          && posts.get() == 2, "resuming never submits again");
+      lost.set(true);
+      send(client, origin, "/api/check", purl + "}", 502);
+      check(posts.get() == 3, "a lost receipt is never resubmitted");
+      for (String bad : List.of("[]", "{}", purl + ",\"deadlineMs\":0}", purl + ",\"deadlineMs\":30001}",
+          purl + ",\"deadlineMs\":\"5\"}", purl + ",\"submissionId\":\"" + id + "\"}",
+          "{\"submissionId\":\"../healthz\"}"))
+        send(client, origin, "/api/check", bad, 400);
+      check(posts.get() == 3, "invalid checks never reach the gateway");
+      check(app.listedScans().path("scans").isEmpty() && app.listedPackages().path("packages").isEmpty(),
+          "a quick check saves and publishes nothing");
+      check(send(client, origin, "/api/policy", null, 200).equals(PolicyFile.read(policyFile).json()),
+          "the policy page shows the mounted file");
+      var up = send(client, origin, "/api/gateway", null, 200);
+      check(up.path("reachable").asBoolean() && up.at("/ready/status").asText().equals("ready"), "gateway status");
+      lost.set(false);
+      var job = app.submit("pkg:npm/left-pad@1.3.0");
+      app.tick();
+      var saved = read(data, job.path("id").asText() + ".json");
+      check(saved.path("policyRules").equals(done.path("policyRules"))
+          && saved.required("summary").equals(done.required("summary"))
+          && saved.at("/decision/action").asText().equals("deny"), "saved jobs carry the same explanation");
+      upstream.stop(0);
+      check(!send(client, origin, "/api/gateway", null, 200).path("reachable").asBoolean(true), "gateway is down");
+    } finally {
+      http.stop(0);
+      upstream.stop(0);
     }
   }
 
@@ -908,7 +1073,7 @@ public final class RegistryTest {
         new PolicyCase("no-reference", summary, noReference, true))) {
       current.set(sample);
       Path data = scratch.resolve(sample.name());
-      var registry = new Registry(client, data, null);
+      var registry = new Registry(client, null, data, null);
       var job = registry.submit("pkg:npm/left-pad@1.3.0");
       registry.tick();
       var saved = read(data, job.required("id").asText() + ".json");
@@ -926,7 +1091,7 @@ public final class RegistryTest {
       } else {
         check(saved.required("status").asText().equals("error")
                 && !saved.required("visible").asBoolean() && saved.required("action").isNull()
-                && saved.required("policyReport").isNull()
+                && saved.required("policyReport").isNull() && !saved.has("summary")
                 && saved.required("reason").asText().contains("disagrees with the terminal submission")
                 && saved.at("/activity/2/kind").asText().equals("error") && listings.isEmpty(),
             "a conflicting " + sample.name() + " cannot publish an artifact");
@@ -936,14 +1101,15 @@ public final class RegistryTest {
   }
 
   public static void main(String[] args) throws Exception {
-    if (args.length != 1 && args.length != 3)
+    if (args.length != 1 && args.length != 4)
       throw new IllegalArgumentException(
-          "Usage: RegistryTest SCRATCH or RegistryTest FIXTURES SCRATCH ACTIONS");
-    Path base, scratch, expectedActions;
-    if (args.length == 3) {
+          "Usage: RegistryTest SCRATCH or RegistryTest FIXTURES SCRATCH ACTIONS POLICY");
+    Path base, scratch, expectedActions, policyFile;
+    if (args.length == 4) {
       base = Path.of(args[0]);
       scratch = Path.of(args[1]);
       expectedActions = Path.of(args[2]);
+      policyFile = Path.of(args[3]);
     } else {
       Path root = demoRoot();
       Path sdk = Path.of(System.getenv().getOrDefault(
@@ -952,10 +1118,14 @@ public final class RegistryTest {
           "SCINTX_CONFORMANCE_DIR", sdk.resolve("tests/fixtures/m2").toString()));
       scratch = Path.of(args[0]);
       expectedActions = root.resolve("samples/conformance-actions.json");
+      policyFile = root.resolve("policies/package-publication.yaml");
     }
     Files.createDirectories(scratch);
     var actions = JSON.readTree(expectedActions.toFile()).path("cases");
+    DecisionTest.run(read(base, "cases/02-clean-package.policy-report.json"), policyFile);
     policyCases(base, scratch.resolve("policy-cases"), actions);
+    sdkExamples(base);
+    quickChecks(base, scratch.resolve("quick-checks"), policyFile);
     var clean = read(base, "cases/02-clean-package.terminal.json");
     var cleanPolicy = read(base, "cases/02-clean-package.policy-report.json");
     var malware = read(base, "cases/01-readme-lodash.policy-report.json");
@@ -964,13 +1134,13 @@ public final class RegistryTest {
     var futurePolicy = cleanPolicy.deepCopy().put("policyVerdict", "waived");
     var submissionId = clean.required("id").asText();
     var aggregateId = clean.at("/aggregateReport/id").asText();
-    // Policy reports this registry maps to each of its own actions.
+    // One gateway report for each way this registry reaches a decision.
     var policies =
         Map.<String, JsonNode>of(
             "allow", cleanPolicy,
             "review", reviewPolicy,
             "deny", malware.deepCopy().put("submissionId", submissionId).put("aggregateReportId", aggregateId),
-            "defer",
+            "outage",
             read(base, "cases/63-both-500-failed.policy-report.json")
                 .put("submissionId", submissionId).put("aggregateReportId", aggregateId),
             "future-verdict", futurePolicy);
@@ -1019,91 +1189,47 @@ public final class RegistryTest {
                 .timeout(Duration.ofSeconds(3))
                 .maxRetries(0)
                 .build())) {
-      var files = new Registry.ScannerFileProvider();
-      var sdkScanner = new Registry.ScintxScanner(client, files);
-      var pollFor = new Registry.Scanner.Submission(clean.path("id").asText(), Map.of());
+      var review = new GatewayReview(client);
+      String saved = clean.path("id").asText();
+      for (String waiting : List.of("accepted", "running", "future")) {
+        state.set(waiting);
+        var seen = review.read(saved);
+        check(seen.policy() == null && seen.snapshot().statusText().equals(waiting),
+            "no policy report while " + waiting);
+      }
+      check(policyReads.get() == 0, "a report is only read once the submission finishes");
       for (var expected :
           List.of(
-              List.of("accepted", "allow", "SUBMITTED"),
-              List.of("running", "allow", "PROCESSING"),
-              List.of("completed", "allow", "COMPLETED"),
-              List.of("partial", "review", "COMPLETED"),
-              List.of("completed", "deny", "COMPLETED"),
-              List.of("completed", "defer", "FAILED"),
-              List.of("failed", "defer", "FAILED"),
-              List.of("completed", "future-verdict", "FAILED"))) {
+              List.of("completed", "allow", "PUBLISH", "PUBLISH", "VERDICT"),
+              List.of("partial", "review", "PUBLISH", "REVIEW", "ANNOTATION"),
+              List.of("completed", "deny", "DENY", "DENY", "VERDICT"),
+              List.of("failed", "outage", "DENY", "REVIEW", "BASELINE_EXCEPTION"),
+              List.of("completed", "future-verdict", "REVIEW", "REVIEW", "VERDICT"))) {
         state.set(expected.get(0));
         decision.set(expected.get(1));
-        check(
-            sdkScanner.pollStatus(pollFor).name().equals(expected.get(2)),
-            "scanner status: " + expected);
-      }
-      state.set("future");
-      try {
-        sdkScanner.pollStatus(pollFor);
-        throw new AssertionError("unknown lifecycle state");
-      } catch (Registry.UnrecognizedStateException expected) {
+        var seen = review.read(saved);
+        check(seen.policy().wire().equals(policies.get(expected.get(1))), "authoritative report: " + expected);
+        var result = DecisionMapping.decide(seen.policy());
+        check(List.of(result.byVerdict().name(), result.decision().name(), result.basis().name())
+            .equals(expected.subList(2, 5)), "registry decision: " + expected + " " + result);
       }
       state.set("completed");
-      decision.set("defer");
-      sdkScanner.pollStatus(pollFor);
-      var deferred = sdkScanner.fetchResults(pollFor);
-      check(
-          !deferred.isClean()
-              && deferred.getThreats().get(0).getName().equals("scintx:provider-run-incomplete")
-              && deferred.getThreats().get(0).getDescription().equals("Policy violated with unavailable evidence"),
-          "deferred result explains the failure in its first threat");
-      decision.set("review");
-      sdkScanner.pollStatus(pollFor);
-      var review = sdkScanner.fetchResults(pollFor);
-      check(
-          !review.isClean() && !review.isMalicious()
-              && review.getThreats().stream().allMatch(t -> t.getName().startsWith("needs-review")),
-          "a needs-review annotation quarantines without rejecting");
-      decision.set("deny");
-      sdkScanner.pollStatus(pollFor);
-      var denied = sdkScanner.fetchResults(pollFor);
-      check(
-          denied.isMalicious()
-              && denied.getThreats().stream().allMatch(t -> t.getName().startsWith("known-malware:")),
-          "a known-malware violation rejects with cited findings");
+      decision.set("future-verdict");
+      var unknown = new Registry(client, null, scratch.resolve("unknown-verdict"), null);
+      var submitted = unknown.submit("pkg:npm/left-pad@1.3.0");
+      unknown.tick();
+      var future = read(scratch.resolve("unknown-verdict"), submitted.required("id").asText() + ".json");
+      check(future.required("gatewayPolicyVerdict").asText().equals("waived")
+          && future.at("/summary/policyVerdict").asText().equals("UNKNOWN")
+          && future.at("/decision/action").asText().equals("review") && !future.required("visible").asBoolean(),
+          "a future wire verdict stays visible alongside the typed UNKNOWN result and a private review");
       decision.set("allow");
       checkPolicySummaries(client, scratch.resolve("policy-summary"), policyCase, clean, reviewPolicy);
       state.set(null);
       post.set(0);
       get.set(0);
       policyReads.set(0);
-      var stages = new ArrayList<String>();
-      java.util.function.Function<Registry.ScannerFileProvider, Registry.Scanner> tracked =
-          provider -> {
-            var inner = new Registry.ScintxScanner(client, provider);
-            class Tracked implements Registry.Scanner, Registry.GatewayEvidence {
-              public String getScannerType() { return inner.getScannerType(); }
-              public boolean isRequired() { return inner.isRequired(); }
-              public boolean enforcesThreats() { return inner.enforcesThreats(); }
-              public boolean isAsync() { return inner.isAsync(); }
-              public Invocation startScan(Command command) throws Registry.ScannerException {
-                stages.add("start");
-                return inner.startScan(command);
-              }
-              public PollStatus pollStatus(Submission submission) throws Registry.ScannerException {
-                stages.add("poll:" + submission.externalJobId());
-                return inner.pollStatus(submission);
-              }
-              public Result fetchResults(Submission submission) throws Registry.ScannerException {
-                stages.add("result");
-                return inner.fetchResults(submission);
-              }
-              public Optional<Registry.GatewayObservation> observation(String id) {
-                return inner.observation(id);
-              }
-              public void forget(String id) {
-                inner.forget(id);
-              }
-            }
-            return new Tracked();
-          };
-      var first = new Registry(tracked, scratch, null);
+      var first = new Registry(client, null, scratch, null);
       var pending = first.submit("pkg:npm/left-pad@1.3.0");
       check(
           pending.at("/activity/0/kind").asText().equals("submitted")
@@ -1112,36 +1238,30 @@ public final class RegistryTest {
       check(pending.path("inputKind").asText().equals("purl"), "PURL job identity");
       String file = pending.path("id").asText() + ".json";
       check(read(scratch, file).path("status").asText().equals("pending"), "pending checkpoint");
-      check(
-          pending.path("scannerStatus").asText().equals("SUBMITTED")
-              && pending.path("scannerResult").isNull(),
-          "asynchronous invocation receipt");
-      var resumed = new Registry(tracked, scratch, null);
+      check(pending.path("gatewayStatus").asText().equals("accepted") && pending.path("decision").isNull(),
+          "a receipt is not a decision");
+      var resumed = new Registry(client, null, scratch, null);
       check(resumed.listedPackages().path("packages").isEmpty(), "pending job is private");
       resumed.tick();
       check(
-          read(scratch, file).path("scannerStatus").asText().equals("PROCESSING")
-              && read(scratch, file).path("scannerResult").isNull(),
-          "pending poll has no result");
-      resumed = new Registry(tracked, scratch, null);
+          read(scratch, file).path("gatewayStatus").asText().equals("running")
+              && read(scratch, file).path("decision").isNull() && policyReads.get() == 0,
+          "a running check has no result");
+      resumed = new Registry(client, null, scratch, null);
       resumed.tick();
       resumed.tick();
       var finished = read(scratch, file);
-      String external = pending.path("submissionId").asText();
       check(
-          stages.equals(List.of("start", "poll:" + external, "poll:" + external, "result")),
-          "scanner invocation and result stage order");
-      check(
-          finished.path("scannerStatus").asText().equals("COMPLETED")
-              && finished.at("/scannerResult/reportCount").asInt() == 2
-              && finished.at("/scannerResult/findingCount").asInt() == 0,
-          "persisted scanner summary");
+          finished.at("/decision/action").asText().equals("allow")
+              && finished.at("/decision/byVerdict").asText().equals("allow")
+              && finished.at("/decision/basis").asText().equals("verdict")
+              && finished.at("/decision/rule").isNull(),
+          "persisted decision");
       check(
           post.get() == 1
               && get.get() == 2
               && policyReads.get() == 1
               && finished.path("visible").asBoolean()
-              && finished.path("scanStatus").asText().equals("PASSED")
               && finished.path("gatewayPolicyVerdict").asText().equals("satisfied"),
           "idempotent terminal action after restart");
       check(finished.path("snapshot").equals(clean), "durable provider evidence");
@@ -1158,7 +1278,7 @@ public final class RegistryTest {
         check(!stamp.isBefore(prev), "chronological UTC activity");
         prev = stamp;
       }
-      var listing = new Registry(client, scratch, null).listedPackages().path("packages");
+      var listing = new Registry(client, null, scratch, null).listedPackages().path("packages");
       check(
           listing.size() == 1 && listing.get(0).path("submissionId").equals(clean.path("id")),
           "only an allowed terminal job is listed after restart");
@@ -1166,7 +1286,7 @@ public final class RegistryTest {
       orphan.remove("activity");
       orphan.put("id", "orphan").put("status", "awaiting_submission").putNull("submissionId");
       JSON.writeValue(scratch.resolve("orphan.json").toFile(), orphan);
-      new Registry(client, scratch, null).tick();
+      new Registry(client, null, scratch, null).tick();
       check(
           read(scratch, "orphan.json").path("status").asText().equals("ambiguous")
               && post.get() == 1,
@@ -1182,9 +1302,16 @@ public final class RegistryTest {
       old.remove("activity");
       old.put("id", "legacy-pending");
       JSON.writeValue(scratch.resolve("legacy-pending.json").toFile(), old);
+      // Saved by a version that still had a separate defer action.
+      var held = finished.deepCopy();
+      held.put("id", "old-defer").put("action", "defer").put("visible", false);
+      JSON.writeValue(scratch.resolve("old-defer.json").toFile(), held);
       old.put("id", "missing-id").putNull("submissionId");
       JSON.writeValue(scratch.resolve("missing-id.json").toFile(), old);
-      new Registry(client, scratch, null).tick();
+      new Registry(client, null, scratch, null).tick();
+      var reviewed = read(scratch, "old-defer.json");
+      check(reviewed.path("action").asText().equals("review") && !reviewed.path("visible").asBoolean()
+          && reviewed.path("activity").equals(finished.path("activity")), "an old deferral becomes a review");
       var missingId = read(scratch, "missing-id.json");
       check(
           missingId.path("status").asText().equals("ambiguous")
@@ -1221,7 +1348,7 @@ public final class RegistryTest {
     resetAndDownloads(base, scratch.resolve("reset-test"));
     activityErrors(base, scratch.resolve("error-test"));
     System.out.println(
-        "Registry workflow, durable activity, source snippets, binary uploads and digest inputs"
+        "Registry workflow, decisions, policy marks, quick checks, durable activity, uploads and digests"
             + " passed.");
   }
 }

@@ -15,9 +15,9 @@
       "status": "completed"
     },
     {
-      "key": "quartz-keymap",
-      "label": "Quartz Keymap",
-      "purl": "pkg:maven/org.example.inkwell/quartz-keymap@0.9.4",
+      "key": "atlas-export-3.1.0",
+      "label": "Atlas Export 3.1.0",
+      "purl": "pkg:maven/org.example.inkwell/atlas-export@3.1.0",
       "action": "allow",
       "status": "completed"
     },
@@ -29,9 +29,16 @@
       "status": "completed"
     },
     {
+      "key": "atlas-export-3.2.0",
+      "label": "Atlas Export 3.2.0",
+      "purl": "pkg:maven/org.example.inkwell/atlas-export@3.2.0",
+      "action": "deny",
+      "status": "completed"
+    },
+    {
       "key": "brass-indent",
       "label": "Brass Indent",
-      "purl": "pkg:vscode-extension/brassworks/brass-indent@1.2.0",
+      "purl": "pkg:maven/org.example.inkwell/brass-indent@1.2.0",
       "action": "deny",
       "status": "completed"
     },
@@ -39,24 +46,14 @@
       "key": "glyph-bridge",
       "label": "Glyph Bridge",
       "purl": "pkg:maven/org.example.inkwell/glyph-bridge@0.6.3",
-      "action": "defer",
+      "action": "review",
       "status": "partial"
     },
     {
-      "key": "java-theme-upload",
-      "label": "OpenJavaesque theme archive",
-      "file": "openjavaesque-theme-0.0.1.vsix",
-      "action": "defer",
-      "status": "failed"
-    },
-    {
-      "key": "java-theme-digest",
-      "label": "OpenJavaesque theme SHA-256",
-      "digest": {
-        "algorithm": "sha256",
-        "value": "ac36bec56a889742ceb06ee755d3bff7adf27a14909cb2e4008b820c30a86a86"
-      },
-      "action": "defer",
+      "key": "java-archive-upload",
+      "label": "OpenJavaesque package archive",
+      "file": "openjavaesque-demo-0.0.1.jar",
+      "action": "review",
       "status": "failed"
     }
   ],

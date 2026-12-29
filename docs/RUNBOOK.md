@@ -1,6 +1,39 @@
 # Follow a scan through the three registries
 
-[Start the default demo with Docker Compose](M2-REFERENCE.md#start-the-apps). Each registry starts with eight scans under **Admin**. Only three appear in **Packages**. Use the default ports below or check your [port settings](M2-REFERENCE.md#settings).
+[Start the default demo with Docker Compose](M2-REFERENCE.md#start-the-apps). Each registry starts with eight scans, listed under **Submissions** in OpenJavaesque and **Admin** in the others. Three releases are public in each registry. Use the default ports below or check your [port settings](M2-REFERENCE.md#settings).
+
+## Check a package in OpenJavaesque
+
+Open [localhost:8081](http://localhost:8081/) and choose **Run check** for `folio-preview@1.4.0`. All four stages appear on the result page. This check previews the decision without saving a registry job.
+
+| Stage | What happens |
+| --- | --- |
+| **Java SDK** | `assessments().evaluate()` submits the package, polls for completion and reads the gateway's policy report. |
+| **Provider results** | OSV reports a high-severity finding and OSS Index a low-severity one. The SDK counts two findings and reports complete coverage. |
+| **Policy verdict** | The gateway evaluates the policy and finds no violations. It returns `satisfied` and annotates the high-severity finding with `needs-review`. Annotations never change the verdict. |
+| **Registry decision** | The verdict alone would lead to Publish. OpenJavaesque chooses Review because it acts on `needs-review`. |
+
+Open **Provider reports**. A capability groups related checks. Both adapters run the `known-vulnerabilities` check under `vulnerabilities`. OSV also runs `malware` under `threats`. These adapters return findings and leave the optional `providerVerdict` empty. An evaluated check can have zero findings.
+
+Open **Policy rules** to see why `needs-review` matched. Select any rule name to jump to its highlighted YAML, or choose **See policy YAML** to see all matches. The **Policy** page shows a read-only copy for reference. Gateway maintainers manage policies on the server. The Java SDK uses the default policy and cannot select or edit it.
+
+Choose **Submit for publication**. This starts a new scan with `submissions().create()`. The registry saves the ID, polls for completion and records Review. Inspect **Activity**, reopen the job in **Submissions** and confirm the release is absent from the **Published** filter.
+
+### Explore the Java SDK
+
+In step 1, choose an **Example**. The option marked **used here** shows how the registry obtained this result. Switching examples changes the explanation and source without sending another request or changing the decision.
+
+- Compare **Synchronous assessment** with **Completion callback**. Both wait for the scan and policy report. The SDK calls the completion handler on the calling thread before returning.
+- Choose **Async with a Java executor** to see how an application can run the blocking SDK call on a worker and retrieve the assessment from a Java `Future`.
+- Compare **Wait for the scan**, **SDK polling** and **Registry polling**. The first two use SDK polling. The registry worker schedules its own `fetch()` calls so it can save progress between reads.
+- **Single status check**, **Resume by ID** and **Read both reports** use an existing submission ID. None creates a new submission.
+
+Purple highlights identify SDK types and members. In `scan.findings().size()`, the SDK provides `findings()` and Java’s `List` provides `size()`. Hover over, focus or tap a highlighted name to see its source. For example, `highestSeverity()` shows both the public call and the comparison in `Evidence.java`. An ellipsis marks omitted code. Press Escape to dismiss the preview. The default source build includes these previews. A standalone SDK JAR has no matching source, so the package build shows only the highlights.
+
+- The [SDK helpers](../backends/java/m2/README.md#read-typed-results) read findings and policy details locally. Compare their values with **JSON** or select **See Java SDK code** in the first step.
+- In the code dialog, select **Assess in one call**. Choose **Try a timeout**, then **Resume by ID**. The one-second wait ends while the gateway retries failed provider calls. The same submission eventually returns `undetermined`.
+- Choose **Check another** and open the sample picker. Under **Compare samples**, try **Same finding, different verdicts**. Both `atlas-export` versions have the same critical finding. The policy exempts only `3.1.0`.
+- On **Demo**, **Custom input** accepts a package URL, digest or file. The JAR in the picker opens its saved job. To scan it again, upload the [sample JAR](../samples/README.md#other-uploads-and-digests). The registry discards the bytes after submission.
 
 ## Follow a package through review
 
@@ -15,7 +48,7 @@ For a partial result, use **New submission** to submit `pkg:npm/scintx-demo-defe
 
 ## Follow the SDK walkthrough
 
-Open **Submission activity** and select an event to jump to the matching code in **SDK snippets**. Use **Next** and **Previous** or choose a numbered step. Each excerpt identifies its source file and lines. **Copy code** copies the excerpt alone. The registry supplies the surrounding helpers and storage.
+In The Node Lode or The Pip Stop, open **Submission activity** and select an event to jump to the matching code in **SDK snippets**. Use **Next** and **Previous** or choose a numbered step. Each excerpt identifies its source file and lines. **Copy code** copies the excerpt alone. The registry supplies the surrounding helpers and storage.
 
 | Steps | What to inspect |
 | --- | --- |
@@ -32,7 +65,7 @@ Submit the same review PURL in [OpenJavaesque on localhost:8081](http://localhos
 
 | Registry | How it checks progress | What to inspect |
 | --- | --- | --- |
-| [OpenJavaesque · Java](../backends/java/m2/README.md) | The scanner worker polls by ID. Look for **Registry checked gateway status**. | Under **Connect the registry**, follow the scanner interface. Compare `REJECTED` for `pkg:npm/scintx-demo-deny@1.0.0` with `ERRORED` for `pkg:npm/scintx-demo-defer@1.0.0`. |
+| [OpenJavaesque · Java](../backends/java/m2/README.md) | A worker polls by ID. Check **Activity** for the reads. | Use **Custom input** to enter `pkg:npm/scintx-demo-review@1.0.0` and choose **Submit for publication**. The verdict is `satisfied`. The registry chooses Review. |
 | [The Node Lode · TypeScript](../backends/typescript/m2/server.mjs) | The host saves the ID in SQLite and polls with `fetch`. Look for **Worker checked gateway status**. | Under **Track the submission**, follow the saved ID. The [plugins](../backends/typescript/m2/scintx-plugins.mjs) filter npm metadata and the host checks downloads. |
 | [The Pip Stop · Python](../backends/python/m2/README.md) | The SDK polls and invokes a callback. Look for **SDK called the completion handler**. | Upload the [sample wheel](../samples/pip_stop_demo-0.0.1-py3-none-any.whl). Check the project, version, size and SHA-256 under `releaseFile` in `GET /jobs/{id}`. Compare the observations with a denied package URL. |
 
@@ -48,7 +81,7 @@ Find the tarball job in **Admin**. The upload stays private, so [localhost:8082/
 
 ## SDK calls by language
 
-Here `client` is a configured SDK client and `job` is a submission handle. Use `await` for asynchronous TypeScript operations. The demos fetch policy separately. The SDKs also offer one-call assessments.
+Here `client` is a configured SDK client and `job` is a submission handle. Use `await` for asynchronous TypeScript operations. The registry workers fetch policy separately. OpenJavaesque uses a [one-call assessment](../backends/java/m2/README.md#check-a-package-in-one-call) for **Run check**.
 
 | Task | Java | TypeScript | Python |
 | --- | --- | --- | --- |
@@ -65,6 +98,6 @@ Here `client` is a configured SDK client and `job` is a submission handle. Use `
 
 Bookmark a job at `/#<job-id>`. Note its registry `id` and gateway `submissionId`. Restart the corresponding service with `docker compose restart java`, `docker compose restart node` or `docker compose restart python`. Reopen the bookmark and check that both IDs are unchanged. Pending scans resume by [saved ID](M2-REFERENCE.md#gateway-operations).
 
-**Reset submissions** clears manual scans in the current registry. Starter scans and gateway records remain. Run `docker compose down` to stop the demo and keep its data volumes.
+**Remove manual submissions** in OpenJavaesque or **Reset submissions** in the other two apps clears manual scans in the current registry. Starter scans and gateway records remain. Run `docker compose down` to stop the demo and keep its data volumes.
 
 If startup fails, run `docker compose ps -a` and `docker compose logs --tail=80 providers gateway sample-catalog`. Check the [source directories](M2-REFERENCE.md#use-local-sources-for-development) and look for port conflicts or missing recordings. Keep the volumes while troubleshooting.

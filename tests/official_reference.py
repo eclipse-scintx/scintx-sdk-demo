@@ -31,6 +31,11 @@ UNLISTED = ("pkg:npm/scintx-demo-deny@1.0.0", "invalid-purl")
 GUARD_ERROR = {"error": "Choose a package URL from the official M2 samples"}
 
 
+def registry_action(service, action):
+    """OpenJavaesque reviews what the other registries defer."""
+    return "review" if service == "java" and action == "defer" else action
+
+
 def require(condition, message):
     if not condition:
         raise AssertionError(message)
@@ -84,7 +89,7 @@ def submit(port, case):
     return {"jobId": receipt["id"], "submissionId": receipt.get("submissionId")}
 
 
-def check_reports(gateway, job, action):
+def check_reports(gateway, job, action, policy_id):
     sid = job["submissionId"]
     require(re.fullmatch("submission-[a-f0-9]{32}", sid or ""), "Missing gateway submission ID")
     path = "/v1/submissions/" + sid
@@ -105,10 +110,13 @@ def check_reports(gateway, job, action):
     require((snapshot["status"], snapshot["reason"]) == state
             and verdict == snapshot["policyVerdict"] == policy["policyVerdict"] == job["gatewayPolicyVerdict"]
             and evidence == snapshot["evidenceStatus"] == policy["evidenceStatus"] == job["gatewayEvidenceStatus"]
-            and policy["policy"] == {"id": "baseline-security", "version": "1.0.0"},
+            and policy["policy"] == {"id": policy_id, "version": "1.0.0"},
             f"{sid} unexpected processing, verdict or evidence")
+    # Only the demo policy adds a note when no provider could check the input.
+    uncovered = unsupported and policy_id == "package-publication"
+    notes = ["needs-review"] if action == "review" else ["vulnerabilities-not-covered"] if uncovered else []
     require([r["id"] for r in policy["violations"]] == (["critical-vulnerability"] if action == "deny" else [])
-            and [r["id"] for r in policy["annotations"]] == (["needs-review"] if action == "review" else [])
+            and [r["id"] for r in policy["annotations"]] == notes
             and policy.get("unresolvedRules", []) == (["critical-vulnerability", "known-malware"] if unsupported else []),
             f"{sid} wrong rules")
     reports = {r["provider"]: r for r in snapshot["reports"]}
@@ -139,13 +147,13 @@ def check_reports(gateway, job, action):
     require(sorted(recorded) == sorted(hits), f"{sid} registry audit trail changed a finding")
     citations = [(e["provider"], e["findingId"], e["providerRunId"], e["providerReportId"])
                  for rule in policy["annotations"] + policy["violations"]
-                 for match in rule["matches"] for e in match["evidence"]]
+                 for match in rule["matches"] for e in match["evidence"] if e["type"] == "finding"]
     require(sorted(citations) == sorted((k, v[0], runs[k]["id"], reports[k]["id"]) for k, v in expected.items()),
             f"{sid} incorrect policy evidence citations")
     return snapshot
 
 
-def check_job(service, port, gateway, case, ref):
+def check_job(service, port, gateway, case, ref, policy_id="baseline-security"):
     job_id = ref["jobId"]
     require(re.fullmatch("[a-f0-9-]{32,36}", job_id), f"Invalid job ID {job_id}")
     deadline = time.monotonic() + 60
@@ -158,11 +166,12 @@ def check_job(service, port, gateway, case, ref):
     tag = f"{service} {case} {job_id}"
     require(job["id"] == job_id and job["monitor"] == MONITORS[service]
             and job.get("submissionId") == ref["submissionId"], tag + " receipt changed")
-    action = "defer" if case in ("upload", "npm") else case
+    outcome = "defer" if case in ("upload", "npm") else case
+    action = registry_action(service, outcome)
     require(job["status"] == "terminal" and job["action"] == action and job["visible"] is (action == "allow")
             and job["activity"][-1]["kind"] == "decision" and job["activity"][-1]["detail"] == action,
             tag + f" unexpected action {job.get('action')} ({job.get('reason')})")
-    snapshot = check_reports(gateway, job, action)
+    snapshot = check_reports(gateway, job, outcome, policy_id)
     if case in ("upload", "npm"):
         meta = snapshot["artifact"]["contentMeta"]
         if case == "npm":
@@ -206,14 +215,16 @@ def check_registry(service, port, gateway, saved):
     meta = request(port, "/api/registry")
     require(meta["monitor"] == MONITORS[service], f"Wrong registry at {port}")
     seeds = request(port, "/api/examples")["examples"]
-    require(len(seeds) == 4 and {row["action"] for row in seeds} == INPUTS.keys(),
+    require(sorted(row["action"] for row in seeds) == sorted(registry_action(service, case) for case in INPUTS),
             f"{service} expected four official starter jobs")
     previous = {row["jobId"]: row for row in request(port, "/api/scans")["scans"]}
     results = {}
     for row in seeds:
         key = row["jobId"]
         ref = {"jobId": key, "submissionId": previous[key]["submissionId"]}
-        results["starter-" + row["action"]] = check_job(service, port, gateway, row["action"], ref)
+        # The digest is the only starter without a package URL.
+        case = row["action"] if previous[key].get("purl") else "defer"
+        results["starter-" + case] = check_job(service, port, gateway, case, ref)
     guard = check_guard(port, saved)
     cases = [*INPUTS, "upload"] + (["npm"] if service == "node" else [])
     refs = {case: saved["jobs"][case] if saved is not None else submit(port, case) for case in cases}

@@ -6,6 +6,7 @@ import hashlib
 import importlib.util
 import json
 import os
+import re
 import secrets
 import subprocess
 import time
@@ -21,6 +22,8 @@ FIXTURES = SDK_TESTS / "fixtures/m2"
 MANIFEST = json.loads((FIXTURES / "manifest.json").read_text())
 # The gateway reports a verdict; each registry chooses its own action from it.
 ACTIONS = json.loads((DEMO / "samples" / "conformance-actions.json").read_text())["cases"]
+# OpenJavaesque has no defer action. It reviews what the other registries defer.
+HELD = {"java": "review", "node": "defer", "python": "defer"}
 PROJECT = "scintx-m2-test-" + uuid.uuid4().hex[:10]
 ENV = {**os.environ, "SCINTX_TOKEN": secrets.token_hex(24),
        "GATEWAY_PORT": "0", "JAVA_PORT": "0", "TYPESCRIPT_PORT": "0", "PYTHON_PORT": "0",
@@ -33,8 +36,60 @@ ACTIVITY = {"java": ["submitted", "registry_poll", "decision"],
             "python": ["submitted", "sdk_wait", "sdk_callback", "decision"],
             "node": ["submitted", "snapshot_fetch", "decision"]}
 UPLOAD = bytes(range(256)) * 513 + b"\x00\xff\r\n"
-UPLOAD_NAME = "reference-upload.vsix"
+UPLOAD_NAME = "reference-upload.jar"
 UPLOAD_MEDIA = "application/octet-stream"
+POLICY = "package-publication"
+# Gateway verdict, evidence status, violations and annotations for each Java starter.
+JAVA_RULES = {
+    "inkwell-syntax": ("satisfied", "complete", [], []),
+    "canopy-outline": ("satisfied", "complete", [], []),
+    "atlas-export-3.1.0": ("satisfied", "complete", [], ["accepted-risk"]),
+    "folio-preview": ("satisfied", "complete", [], ["needs-review"]),
+    "atlas-export-3.2.0": ("violated", "complete", ["critical-vulnerability"], []),
+    "brass-indent": ("violated", "complete", ["known-malware"], []),
+    "glyph-bridge": ("satisfied", "partial", [], ["provider-run-incomplete"]),
+    "java-archive-upload": ("undetermined", "unavailable", [], ["vulnerabilities-not-covered"]),
+}
+
+
+def expected_action(service, action):
+    return HELD[service] if action == "defer" else action
+
+
+def comparable(job):
+    """Replace the IDs, times and counts that differ between two scans of one package."""
+    def clean(value, name=""):
+        if isinstance(value, dict):
+            return {key: clean(item, key) for key, item in value.items() if key != "count"}
+        if isinstance(value, list):
+            return [clean(item, name) for item in value]
+        if name == "durationMs":
+            return 0
+        if not isinstance(value, str):
+            return value
+        value = re.sub(r"\d{4}-\d\d-\d\dT[\d:.]+Z", "TIME", value)
+        value = re.sub(r"[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}", "JOB", value)
+        # The gateway derives its configuration revision from its settings.
+        return re.sub(r"\b[0-9a-f]{32}\b|\b[0-9a-f]{12}\b", "ID", value)
+    return clean(job)
+
+
+def check_decision(job, key):
+    """The registry must record its decision apart from the verdict it started from."""
+    decision, policy = job["decision"], job["policyReport"]
+    by_verdict = {"satisfied": "allow", "violated": "deny", "undetermined": "review"}[policy["policyVerdict"]]
+    basis = "verdict" if job["action"] == by_verdict else (
+        "annotation" if policy["policyVerdict"] == "satisfied" else "baseline_exception")
+    require((decision["byVerdict"], decision["action"], decision["basis"]) == (by_verdict, job["action"], basis)
+            and decision["at"] and decision["reason"] == job["reason"], f"{key}: wrong decision record {decision}")
+    marks = job["policyRules"]
+    # The registry only explains reports from the policy file it can read.
+    require(marks["available"] is (policy["policy"]["id"] == POLICY), f"{key}: wrong policy file")
+    if marks["available"]:
+        matched = sorted(rule["id"] for rule in marks["rules"] if rule["mark"] == "matched")
+        unresolved = sorted(rule["id"] for rule in marks["rules"] if rule["mark"] == "not_evaluated")
+        require(matched == sorted(rule["id"] for rule in policy["violations"] + policy["annotations"])
+                and unresolved == sorted(policy.get("unresolvedRules", [])), f"{key}: wrong rule marks {marks}")
 
 
 def compose_project(project, env, files, *args, capture=False):
@@ -124,7 +179,7 @@ def run_case(service, case, urls, gateway):
     require(job["id"] == receipt["id"] and job["submissionId"] == receipt["submissionId"],
             f"{service} {case['name']} lost its saved identity")
     require(job["status"]=="terminal" and job["monitor"]==PATTERNS[service], f"{service} {case['name']} job state")
-    require(job["action"]==ACTIONS[case["name"]] and job["visible"]==(job["action"]=="allow"),
+    require(job["action"]==expected_action(service, ACTIONS[case["name"]]) and job["visible"]==(job["action"]=="allow"),
             f"{service} {case['name']} registry decision {job['action']}")
     events = job["activity"]
     require([event["kind"] for event in events] == ACTIVITY[service]
@@ -134,15 +189,7 @@ def run_case(service, case, urls, gateway):
     require(job["snapshot"]==snapshot and snapshot["status"]==case["status"] and
             evidence(snapshot)==evidence(expected), f"{service} {case['name']} evidence")
     if service == "java":
-        result = job["scannerResult"]
-        checks = evidence(snapshot)
-        # OpenJavaesque treats a deferred assessment as a required scanner failure (ERRORED).
-        require(job["scannerStatus"] == ("FAILED" if job["action"] == "defer" else "COMPLETED")
-                and job["scanStatus"] == {"allow": "PASSED", "review": "QUARANTINED",
-                                          "deny": "REJECTED", "defer": "ERRORED"}[job["action"]]
-                and result["reportCount"] == len(snapshot["reports"])
-                and result["findingCount"] == sum(len(row[-1]) for row in checks if row[3] == "evaluated"),
-                f"Java scanner result did not match the terminal evidence for {case['name']}")
+        check_decision(job, f"java {case['name']}")
     require(job["gatewayPolicyVerdict"] == case["expectedPolicyVerdict"]
             and job["gatewayEvidenceStatus"] == case["expectedEvidenceStatus"],
             f"{service} {case['name']} unexpected gateway verdict or evidence")
@@ -152,12 +199,12 @@ def run_case(service, case, urls, gateway):
                 and meta["sizeBytes"] == len(UPLOAD) and meta["filename"] == UPLOAD_NAME
                 and meta["mediaType"] == UPLOAD_MEDIA, f"{service} changed the uploaded file")
         require(job["inputKind"] == "content" and job["filename"] == UPLOAD_NAME and job["purl"] is None
-                and job["action"] == "defer" and job["visible"] is False, f"{service} file publication")
+                and job["action"] == HELD[service] and job["visible"] is False, f"{service} file publication")
         require(all(item["jobId"] != job["id"] for item in http(base + "/packages")["packages"]),
-                f"{service} deferred upload appeared in the public catalog")
+                f"{service} private upload appeared in the public catalog")
     elif digest := case["input"]["artifact"].get("digest"):
         require(job["inputKind"] == "digest" and job["digest"] == digest == snapshot["artifact"]["digest"]
-                and job["purl"] is None and job["filename"] is None and job["action"] == "defer"
+                and job["purl"] is None and job["filename"] is None and job["action"] == HELD[service]
                 and not job["visible"], f"{service} digest identity and private decision")
     else:
         require(job["inputKind"] == "purl" and job["purl"] == case["input"]["artifact"]["purl"],
@@ -196,7 +243,7 @@ def check_shared_inputs(service, base, manifest, gateway):
             tag = f"{service} {kind} {sample['action']}"
             require(snapshot["id"] not in submissions, tag + ": reused submission")
             submissions.add(snapshot["id"])
-            action = sample["action"] if kind == "purl" else "defer"
+            action = expected_action(service, sample["action"] if kind == "purl" else "defer")
             require(job["inputKind"] == kind and job["action"] == action
                     and job["visible"] is (action == "allow"), tag + ": wrong decision")
             reports = snapshot["reports"]
@@ -215,7 +262,7 @@ def check_shared_inputs(service, base, manifest, gateway):
                 require(snapshot["artifact"]["digest"] == digest, tag + ": original hash lost")
     changed = upload(base, archive + b"changed", sample["file"], "application/gzip")
     job = wait(lambda: http(base + "/jobs/" + changed["id"]), lambda j: j["status"] == "terminal")
-    require(job["action"] == "defer" and job["snapshot"]["status"] == "failed"
+    require(job["action"] == HELD[service] and job["snapshot"]["status"] == "failed"
             and all("resolvedPurl" not in (r.get("responseMetadata") or {}) for r in job["snapshot"]["reports"]),
             f"{service}: resolved different bytes using a sample filename")
     return submissions
@@ -293,6 +340,16 @@ def check_sample(service, sample, example, row, job, gateway):
     require(snapshot == job["snapshot"] and snapshot["id"] == job["submissionId"]
             and snapshot["status"] == sample["status"] and evidence(snapshot) and job["evidence"],
             f"{key}: saved evidence does not match the gateway")
+    policy = snapshot["policyReport"]
+    require(policy["policy"] == {"id": POLICY, "version": "1.0.0"}, f"{key}: wrong gateway policy")
+    if service == "java":
+        rules = (policy["policyVerdict"], policy["evidenceStatus"],
+                 [r["id"] for r in policy["violations"]], [r["id"] for r in policy["annotations"]])
+        require(rules == JAVA_RULES[sample["key"]], f"{key}: unexpected policy result {rules}")
+        check_decision(job, key)
+        if sample["key"] == "folio-preview":
+            documented = json.loads((DEMO / "docs/expected-job.json").read_text(encoding="utf-8"))
+            require(comparable(job) == comparable(documented), f"{key}: differs from docs/expected-job.json")
     require(job["monitor"] == PATTERNS[service] and job["activity"][-1]["kind"] == "decision"
             and job["activity"][-1]["detail"] == sample["action"], f"{key}: missing terminal decision")
     artifact = snapshot["artifact"]
@@ -331,7 +388,7 @@ def check_seeded_catalogs(urls):
         samples = manifest[service]
         examples = http(base + "/api/examples")["examples"]
         require(len(samples) == len(examples) == 8 and [x["key"] for x in samples] == [x["key"] for x in examples]
-                and {x["action"] for x in samples} == {"allow", "review", "deny", "defer"},
+                and {x["action"] for x in samples} == {"allow", "review", "deny", HELD[service]},
                 f"{service}: missing sample or publication action")
         scans = scan_index(base)
         example_jobs = {example["jobId"] for example in examples}
@@ -389,7 +446,7 @@ def check_default_recordings():
             registry = port(service, 3000)
             refs = {case: official.submit(registry, case) for case in official.INPUTS}
             for case, ref in refs.items():
-                job = official.check_job(service, registry, gateway, case, ref)
+                job = official.check_job(service, registry, gateway, case, ref, POLICY)
                 submissions.add(job["submissionId"])
                 outcomes[f"{service}.{case}"] = [job[key] for key in ("verdict", "evidence", "action", "visible")]
             listings = official.request(registry, "/packages")["packages"]
@@ -404,6 +461,54 @@ def check_default_recordings():
         return outcomes
     finally:
         default("down", "--volumes", "--remove-orphans", "--rmi", "local")
+
+
+def check_java_previews(base):
+    previews = http(base + "/sdk-symbols.json")
+    if ENV.get("SDK_INPUT") == "package":
+        require(previews == {}, "Do not attribute source to a standalone Java SDK package")
+        return
+    for key, preview in previews.items():
+        helpers = preview.get("implementation")
+        require(isinstance(helpers, list), f"Missing implementation list for {key}")
+        for source in (preview, *helpers):
+            require(source["line"] > 0 and source["file"].endswith(".java") and source["code"].strip(),
+                    f"Missing Java SDK source or location for {key}")
+
+    # The first fragment should match the public overload used by the example.
+    signatures = {
+        "Assessments.evaluate": r"evaluate\(",
+        "Submission.highestSeverity": r"highestSeverity\(",
+        "Submissions.create": r"create\(\s*ArtifactInput\s+\w+\s*\)",
+        "PolicyReport.policyVerdict": r"policyVerdict\(",
+        "SubmissionHandle.fetch": r"fetch\(\s*\)",
+        "SubmissionHandle.waitForCompletion": r"waitForCompletion\(\s*WaitOptions\s+\w+\s*\)",
+    }
+    for key, signature in signatures.items():
+        code = previews[key]["code"]
+        require(re.search(signature, code) and "{" in code, f"Wrong public SDK excerpt for {key}")
+
+    # Look beyond forwarding methods. Related overloads may share one source fragment.
+    computations = {
+        "Submission.hasCompleteCoverage": ("SubmissionStatus.COMPLETED", ".capabilities()",
+                                           "CheckReport::isEvaluated"),
+        "Submission.highestSeverity": ("severityLevel()", ".max("),
+        "PolicyReport.policyVerdict": ("PolicyVerdict fromWire", "return UNKNOWN"),
+        "SubmissionHandle.acceptedSnapshot": ("receiptCopy(", ".deepCopy()"),
+        "SubmissionHandle.waitForCompletion": ("Submission waitUntil(", ".read("),
+        "Submissions.create": ("createSubmission(", "new SubmissionHandle("),
+    }
+    for key, markers in computations.items():
+        code = "\n".join(part["code"] for part in previews[key]["implementation"])
+        for marker in markers:
+            require(marker in code, f"Missing {marker} in SDK implementation for {key}")
+    for key, signature in {
+        "Submissions.create": r"SubmissionHandle\s+create\(\s*ArtifactInput\s+\w+,\s*long\s+\w+\s*\)",
+        "SubmissionHandle.fetchPolicyReport": r"PolicyReport\s+readPolicyReport\(",
+        "DigestArtifact": r"DigestArtifact\(\s*String\s+\w+,\s*String\s+\w+\s*\)",
+    }.items():
+        helper = previews[key]["implementation"][0]
+        require(re.search(signature, helper["code"]), f"Missing delegated declaration for {key}")
 
 
 def run(measurements=None):
@@ -427,6 +532,7 @@ def run(measurements=None):
                     and f'<title>{BRANDS[service]} · {name} package registry</title>' in markup
                     and f'<span id="language">{name}</span>' in markup and "__REGISTRY_" not in markup,
                     f"{service} form should identify its registry before JavaScript runs")
+    check_java_previews(urls["java"])
     cases = MANIFEST["cases"]
     require({c["name"] for c in cases if c["httpStatus"] == 202} == ACTIONS.keys()
             and sum(c["httpStatus"] == 422 for c in cases) == 1,
@@ -472,11 +578,14 @@ def run(measurements=None):
     verify_saved_reports(recovered, gateway)
     print("Node resumed the saved submission without a duplicate scan.", flush=True)
     results["node_resume"] = recovered["submissionId"] == receipt["submissionId"]
+    ENV["SCINTX_TEST_POLICY"] = POLICY
+    compose("up", "-d", "--no-deps", "--wait", "gateway")
+    gateway = endpoint("gateway", 8080)
     results["seeded"] = check_seeded_catalogs(urls)
     seeded = provider_counts()
-    # Eighteen catalog PURLs. One unsupported OSS Index lookup, and two
-    # extra attempts per provider for the intentionally unavailable npm package.
-    require(seeded == {"osv": previous["osv"] + 20, "ossindex": previous["ossindex"] + 19,
+    # Nineteen catalog PURLs, and two extra attempts per provider for the
+    # intentionally unavailable npm package.
+    require(seeded == {"osv": previous["osv"] + 21, "ossindex": previous["ossindex"] + 21,
                        "unmatched": 0}, f"Unexpected catalog provider totals: {seeded}")
     manifest = json.loads((DEMO / "samples" / "outcomes.json").read_text(encoding="utf-8"))
     with concurrent.futures.ThreadPoolExecutor(max_workers=3) as pool:

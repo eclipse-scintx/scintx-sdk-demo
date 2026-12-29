@@ -249,7 +249,9 @@ def sample_manifest(samples, mode):
         if (not isinstance(manifest, dict) or manifest.get("referenceMode") != mode
                 or not isinstance(manifest.get("samples"), list) or not manifest["samples"]):
             raise ValueError("Expected the official M2 samples in samples/official.json")
-        return {name: manifest["samples"] for name in REGISTRIES}
+        # OpenJavaesque only publishes, reviews or denies. It reviews what the others defer.
+        reviewed = [{**row, "action": "review"} if row["action"] == "defer" else row for row in manifest["samples"]]
+        return {name: reviewed if name == "java" else manifest["samples"] for name in REGISTRIES}
     if mode != "demo":
         raise ValueError("SCINTX_REFERENCE_MODE must be demo or official")
     manifest = load(samples / "catalog.json", None)

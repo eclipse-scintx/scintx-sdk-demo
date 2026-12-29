@@ -1,0 +1,47 @@
+# Copyright (c) 2026 Contributors to the Eclipse Foundation
+# SPDX-License-Identifier: EPL-2.0
+schemaVersion: "1"
+id: package-publication
+name: Package Publication
+version: 1.0.0
+description: Checks a package before a registry decides whether to publish it
+
+capabilities:
+  - threats
+  - vulnerabilities
+
+violations:
+  known-malware:
+    description: A malware check reported this package
+    when: threats.checks["malware"].findings.size() > 0
+  critical-vulnerability:
+    description: Critical vulnerability without an accepted exception
+    when: |-
+      vulnerabilities.findings.any(f =>
+        f.severity == "critical" &&
+        !(f.id == "DEMO-OSS-J05" &&
+          f.artifact.purl == "pkg:maven/org.example.inkwell/atlas-export@3.1.0")
+      )
+
+annotations:
+  needs-review:
+    description: High-severity vulnerability needs a maintainer decision
+    when: vulnerabilities.findings.any(f => f.severity == "high")
+  accepted-risk:
+    description: Critical finding accepted for this exact release
+    when: |-
+      vulnerabilities.findings.any(f =>
+        f.id == "DEMO-OSS-J05" &&
+        f.artifact.purl == "pkg:maven/org.example.inkwell/atlas-export@3.1.0"
+      )
+  provider-run-incomplete:
+    description: A selected provider did not finish its checks
+    when: aggregateReport.providerRuns.any(r => r.status != "completed")
+  vulnerabilities-not-covered:
+    description: No provider completed a vulnerability check
+    when: vulnerabilities.status != "completed"
+
+providers:
+  requested: [osv]
+  allowlist: [osv, ossindex]
+evaluationDeadline: 2m

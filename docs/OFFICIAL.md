@@ -12,20 +12,22 @@ Use this setup to test the registries with Eclipse's own gateway, PostgreSQL, po
 docker compose --env-file official.env -f compose.official.yaml up --build -d --wait
 ```
 
-Check [gateway readiness on localhost:19090](http://localhost:19090/readyz). Open [OpenJavaesque on localhost:19091](http://localhost:19091/), [The Node Lode on localhost:19092](http://localhost:19092/) or [The Pip Stop on localhost:19093](http://localhost:19093/). Keep the services on loopback because **Admin** has no login.
+Check [gateway readiness on localhost:19090](http://localhost:19090/readyz). Open [OpenJavaesque on localhost:19091](http://localhost:19091/), [The Node Lode on localhost:19092](http://localhost:19092/) or [The Pip Stop on localhost:19093](http://localhost:19093/). Keep the services on loopback because the registries have no login.
 
 ## Follow a decision
 
-Each registry starts with four scans. In **Packages**, search for `lodash`. Only `4.18.0` should appear. Select **Try the demo**, choose **Try** for **Review** and submit `pkg:npm/lodash@4.17.20`. Compare **Provider results** and **Publication status**, then choose **Check public catalog** to confirm that `4.17.20` stays private.
+Each registry starts with four scans. In OpenJavaesque, select `lodash@4.17.20` and choose **Run check**. The gateway reports `satisfied`. OpenJavaesque would choose Review because of `needs-review`. Choose **Submit for publication** to save a new job.
+
+In The Node Lode or The Pip Stop, search for `lodash` in **Packages**. Only `4.18.0` should appear. Select **Try the demo**, choose **Try** for **Review** and submit `pkg:npm/lodash@4.17.20`. Compare **Provider results** and **Publication status**, then choose **Check public catalog** to confirm that `4.17.20` stays private.
 
 | Input | Gateway verdict and evidence | Registry action |
 | --- | --- | --- |
 | `pkg:npm/lodash@4.18.0` | `satisfied`. No recording matches, so both providers return empty results. | Publish |
 | `pkg:npm/lodash@4.17.20` | `satisfied`. A high-severity finding triggers the `needs-review` annotation. | Hold for review |
 | `pkg:maven/org.apache.logging.log4j/log4j-core@2.14.1` | `violated`. A critical finding blocks publication. | Deny |
-| [SHA-256 of empty input](../samples/official.json) under **Digest** | `undetermined`. Neither provider supports digest submissions. | Defer |
+| [SHA-256 of empty input](../samples/official.json) under **Digest** | `undetermined`. Neither provider supports digest submissions. | Defer. OpenJavaesque holds it for review. |
 
-Try the same inputs through **New submission** in the default demo. The Eclipse setup accepts only the three package URLs above. Other package URLs return HTTP 422 before the registry creates a job.
+You can submit the same inputs in the default demo. The Eclipse setup accepts only the three package URLs above. Other package URLs return HTTP 422 before the registry creates a job.
 
 ## Preserve and recheck jobs
 

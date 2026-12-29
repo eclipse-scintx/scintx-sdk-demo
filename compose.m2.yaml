@@ -59,8 +59,15 @@ services:
       SCINTX_OSSINDEX_USERNAME: reference
       SCINTX_OSSINDEX_TOKEN: synthetic-fixture
       SCINTX_AUTH_BEARER_TOKEN: ${SCINTX_TOKEN:-}
+      SCINTX_DEFAULT_POLICY: package-publication
     ports: ["127.0.0.1:${GATEWAY_PORT:-8080}:8080"]
-    volumes: [gateway-data:/data]
+    volumes:
+      - gateway-data:/data
+      - type: bind
+        source: ./policies/package-publication.yaml
+        target: /app/policies/package-publication.yaml
+        read_only: true
+        bind: {create_host_path: false}
     healthcheck:
       <<: *health
 
@@ -74,7 +81,15 @@ services:
         sdk: "${SCINTX_JAVA_SDK_DIR:-https://github.com/eclipse-scintx/scintx-sdk-java.git#25bc31d98a389127d2558e27cd1ae684167f1f24}"
     environment: *registry-env
     ports: ["127.0.0.1:${JAVA_PORT:-8081}:3000"]
-    volumes: [java-jobs:/data, sample-catalog:/catalog:ro]
+    volumes:
+      - java-jobs:/data
+      - sample-catalog:/catalog:ro
+      # The registry shows this file to explain a verdict. Only the gateway evaluates it.
+      - type: bind
+        source: ./policies/package-publication.yaml
+        target: /app/policy.yaml
+        read_only: true
+        bind: {create_host_path: false}
     healthcheck:
       <<: *health
       test: [CMD, wget, -q, -O, /dev/null, "http://127.0.0.1:3000/healthz"]

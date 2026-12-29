@@ -7,45 +7,6 @@ const steps = [
 ];
 
 const modes = {
-  "registry-polling": {
-    label: "Registry-managed polling",
-    description: "OpenJavaesque gives its scanner an extension, saves the external job ID and polls for a result. The scanner turns findings into threats before the registry decides whether to activate the extension.",
-    file: "backends/java/m2/Registry.java", syntax: "java", language: "Java",
-    guide: [
-      {
-        imports: ["SDK imports", "Start with ScintxClient and Config. The artifact types describe what to scan. Submission and the policy types describe what comes back. The timeout below uses java.time.Duration."],
-      },
-      {
-        client: ["Client setup", "Build one Config at startup and pass the client to the registry as gateway. The demo explicitly sets a ten-second request timeout and two retries for eligible reads."],
-        shutdown: ["Shutdown & worker", "The registry schedules its own checks with a 250 ms delay. On shutdown it stops the server and worker before closing the gateway client."],
-      },
-      {
-        scanner_contract: ["Scanner interface", "Implement the registry’s three operations. Start a scan, poll by external job ID, then turn the result into threats. The registry owns this interface."],
-        input: ["Package URL or digest", "Admin validates one input and constructs a PurlArtifact or DigestArtifact before the scanner receives it."],
-        upload: ["File upload", "For an uploaded extension, pass the file stream, filename and media type to ContentArtifact.of. Keep the file available until submission finishes."],
-        scanner: ["Full scanner", "Follow the full adapter from the Scanner interface to ScintxScanner. The registry supplies the file and the SDK handles communication with the gateway."],
-      },
-      {
-        submit: ["Create submission", "Pass the artifact to create once. The handle carries the gateway ID and the original acceptance snapshot. Return that ID to the registry so a worker can resume the scan."],
-        receipt: ["Save the receipt", "Store the gateway ID on the private job. If the response was lost, record the uncertainty and avoid repeating the upload."],
-      },
-      {
-        registry_poll: ["Check status", "Bind a handle to the saved ID with get. Call fetch for the current snapshot. Accepted and running scans stay pending until another worker check."],
-        scan_job: ["Registry worker", "The worker calls the scanner again for pending extensions. A completed scan can supply results. A failed required scan keeps the extension inactive."],
-      },
-      {
-        policy_read: ["Get the report", "Use the policy report saved by the terminal status check. If it is missing, fetch it by submission ID. Read the verdict and evidence before deciding what to publish."],
-        fetch_results: ["Map threats", "See how the scanner translates blocking violations and the needs-review annotation into threats. An incomplete provider run can leave the decision unresolved."],
-      },
-      {
-        decision: ["Map scanner status", "The registry applies its enforcement rules. A pass allows activation, quarantine requests review, rejection denies publication and an errored required scan defers it."],
-        verify: ["Check artifact identity", "Before making a release visible, match the submitted artifact against the gateway snapshot and policy report."],
-      },
-      {
-        visibility: ["Public catalog", "Only terminal jobs marked visible enter the package index. Try Review in Admin and compare the job with the versions shown under Packages."],
-      },
-    ],
-  },
   "sdk-polling": {
     label: "SDK-managed polling",
     description: "The Pip Stop queues work by file ID after saving a private release and its receipt. The worker lets the SDK poll and applies the report through a completion callback.",

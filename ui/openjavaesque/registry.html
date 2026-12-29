@@ -1,0 +1,104 @@
+<!doctype html>
+<!-- Copyright (c) 2026 Contributors to the Eclipse Foundation
+     SPDX-License-Identifier: EPL-2.0 -->
+<html lang="en" data-language="__REGISTRY_LANGUAGE__" data-monitor="__REGISTRY_MONITOR__">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>__REGISTRY_BRAND__ · __REGISTRY_NAME__ package registry</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath fill='%23704bb6' d='M16 1 31 9v15L16 32 1 24V9z'/%3E%3C/svg%3E">
+  <script>try { document.documentElement.dataset.theme = localStorage.getItem("oj-theme") || "light" } catch {}</script>
+  <link rel="stylesheet" href="/workbench.css">
+  <script type="module" src="/workbench.mjs"></script>
+</head>
+<body data-walkthrough data-layout="spaced">
+  <header>
+    <div class="shell bar">
+      <a href="#workbench" class="brand">
+        <svg aria-hidden="true" width="28" height="30" viewBox="0 0 28 30" fill="currentColor">
+          <path d="m14 1 13 7-13 7L1 8zm-13 10 11.7 6.3v12L1 22.8zM27 11v11.8l-11.7 6.5v-12z"/>
+          <path stroke="var(--bg)" stroke-width="2" d="m8 4 13 7v7"/>
+        </svg>
+        <span>__REGISTRY_BRAND__</span>
+      </a>
+      <nav aria-label="Main">
+        <a href="#workbench">Demo</a>
+        <a href="#submissions">Submissions</a>
+        <a href="#policy">Policy</a>
+      </nav>
+    </div>
+  </header>
+  <main class="shell" data-demo="simple"><p role="status">Opening the registry…</p></main>
+  <footer class="shell">
+    <span class="signature">SAMPLE REGISTRY DEMO</span>
+    <span>Recorded OSV and OSS Index responses</span>
+    <div class="inline">
+      <button id="gateway" class="quiet">Checking gateway…</button>
+      <button id="theme" class="square" aria-label="Toggle dark mode"></button>
+    </div>
+  </footer>
+  <template id="start">
+    <section class="start">
+      <svg class="parcel" aria-hidden="true" viewBox="0 0 168 128" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" stroke-linecap="round">
+        <path d="m23 95 60-27 62 27-62 29z" fill="var(--shade)" stroke="none"/>
+        <path d="m43 59 41-20 41 20-41 22z" fill="var(--deep)"/>
+        <path d="m43 59-16-14 41-20 16 14zm41-20 16-14 41 20-16 14z" fill="var(--tint)"/>
+        <path d="M62 78V14a5 5 0 0 1 5-5h32l12 12v57z" fill="var(--paper)"/>
+        <path d="M99 9v12h12" fill="var(--tint)"/>
+        <path d="m79 33-7 6 7 6m15-12 7 6-7 6m-10 3 5-18" stroke-width="2"/>
+        <path d="m43 59 41 21v38L43 97z" fill="var(--highlight)"/>
+        <path d="m125 59-41 21v38l41-21z" fill="var(--deep)"/>
+        <path d="m43 59 41 21-16 16-41-21zm82 0L84 80l16 16 41-21z" fill="var(--tint)"/>
+        <path d="m50 93 9 4.5m-9-1 6 3"/>
+        <path d="M24 74H10m-3-5h10m126-14h10m-5-5v10M39 18v10m-5-5h10" stroke="var(--line)"/>
+      </svg>
+      <h1>Check a package</h1>
+      <p>Use the <span id="language">__REGISTRY_NAME__</span> SDK to get a policy verdict from SCINTX and see how the registry decides whether to publish.</p>
+      <div class="launch">
+        <button id="sample" aria-haspopup="dialog" aria-label="Select sample package"></button>
+        <button id="quick" class="btn primary">Run check</button>
+      </div>
+      <div class="alternatives">
+        <button class="quiet" id="new">Custom input</button>
+        <button class="quiet" id="sdk" aria-haspopup="dialog">See Java SDK code</button>
+      </div>
+    </section>
+  </template>
+  <dialog aria-labelledby="modal-title">
+    <button class="square" id="close" aria-label="Close"></button>
+    <h2 id="modal-title"></h2>
+    <div id="modal-body"></div>
+  </dialog>
+  <template id="submit-form">
+    <form action="/jobs" method="post" enctype="multipart/form-data">
+      <fieldset class="switch">
+        <legend class="sr-only">Artifact type</legend>
+        <input type="radio" name="mode" id="mode-purl" value="purl" checked><label for="mode-purl">Package URL</label>
+        <input type="radio" name="mode" id="mode-digest" value="digest"><label for="mode-digest">Digest</label>
+        <input type="radio" name="mode" id="mode-file" value="file"><label for="mode-file">File</label>
+      </fieldset>
+      <div data-mode="purl">
+        <label for="purl">Package URL (PURL)</label>
+        <input type="text" id="purl" required spellcheck="false" autocomplete="off">
+        <p class="muted" id="purl-help"></p>
+      </div>
+      <div data-mode="digest" hidden>
+        <label for="digest">Digest</label>
+        <input type="text" id="digest" placeholder="sha256:…" spellcheck="false" required disabled>
+        <p class="muted">Use SHA-256, SHA-384 or SHA-512. The gateway accepts digests, but OSV and OSS Index need a versioned package URL to run.</p>
+      </div>
+      <div data-mode="file" hidden>
+        <label for="file">Package file</label>
+        <input type="file" id="file" name="content" required disabled>
+        <p class="muted">Try the SDK upload with a disposable file up to 64 MiB. OSV and OSS Index require a versioned package URL and won’t scan the file.</p>
+      </div>
+      <p id="input-error" role="alert"></p>
+      <div class="actions">
+        <button type="button" class="btn" id="check-input">Run check</button>
+        <button class="btn primary" id="publish">Submit for publication</button>
+      </div>
+    </form>
+  </template>
+  <div id="toast" role="status"></div>
+</body>
+</html>

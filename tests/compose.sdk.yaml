@@ -3,3 +3,8 @@
 services:
   providers:
     command: [python, -I, -B, /app/serve-fixtures.py, --sdk-conformance]
+  # The SDK cases were recorded with the gateway's own policy. The runner
+  # switches to the demo policy before it checks the sample catalogs.
+  gateway:
+    environment:
+      SCINTX_DEFAULT_POLICY: ${SCINTX_TEST_POLICY:-baseline-security}
