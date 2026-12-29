@@ -261,6 +261,178 @@ public final class RegistryTest {
     return body.toByteArray();
   }
 
+  private static ObjectNode contentMeta(byte[] file) throws Exception {
+    var digest = java.security.MessageDigest.getInstance("SHA-256").digest(file);
+    var artifact = JSON.createObjectNode();
+    artifact.putObject("contentMeta").put("sha256", HexFormat.of().formatHex(digest))
+        .put("sizeBytes", file.length).put("filename", "package.jar").put("mediaType", "application/java-archive");
+    return artifact;
+  }
+
+  private static ObjectNode sha256(String value) {
+    var artifact = JSON.createObjectNode();
+    artifact.putObject("digest").put("algorithm", "sha256").put("value", value);
+    return artifact;
+  }
+
+  /** One submission with the artifacts named by the gateway's snapshot and policy report. */
+  private record Guard(String name, JsonNode submitted, JsonNode scanned, JsonNode reported,
+      JsonNode reportChange, String status, String action) {}
+
+  /** Submit over HTTP, let the worker finish and check every public view of the job. */
+  private static void publicationGuards(Path base, Path data) throws Exception {
+    byte[] file = "uploaded package".getBytes(StandardCharsets.UTF_8);
+    var none = JSON.createObjectNode();
+    var guards = new ArrayList<Guard>();
+    var purl = JSON.createObjectNode().put("purl", "pkg:npm/left-pad@1.3.0");
+    var others = new LinkedHashMap<JsonNode, JsonNode>();
+    others.put(purl, JSON.createObjectNode().put("purl", "pkg:npm/other@1.0.0"));
+    others.put(sha256("ab".repeat(32)), sha256("cd".repeat(32)));
+    others.put(contentMeta(file), contentMeta("another package".getBytes(StandardCharsets.UTF_8)));
+    others.forEach((artifact, other) -> {
+      String kind = artifact.fieldNames().next();
+      guards.add(new Guard("same-" + kind, artifact, artifact, artifact, none, "terminal", "allow"));
+      guards.add(new Guard("other-" + kind, artifact, other, other, none, "error", null));
+      guards.add(new Guard("snapshot-of-other-" + kind, artifact, other, artifact, none, "error", null));
+      guards.add(new Guard("report-on-other-" + kind, artifact, artifact, other, none, "error", null));
+    });
+    var rule = JSON.createObjectNode().put("id", "known-malware").put("description", "Known malware");
+    rule.putArray("matches");
+    var outage = rule.deepCopy().put("id", "provider-run-incomplete");
+    var changes = new LinkedHashMap<String, ObjectNode>();
+    changes.put("satisfied-with-violation", none.deepCopy().set("violations", JSON.createArrayNode().add(rule)));
+    changes.put("satisfied-with-incomplete-run", none.deepCopy().set("violations", JSON.createArrayNode().add(outage)));
+    changes.put("satisfied-with-unresolved-rule",
+        none.deepCopy().set("unresolvedRules", JSON.createArrayNode().add("known-malware")));
+    changes.put("satisfied-after-failed-evaluation", none.deepCopy().put("evaluationStatus", "failed"));
+    // The publication policy reports an outage as an annotation, so its verdict stays satisfied.
+    changes.put("satisfied-with-partial-evidence", none.deepCopy().put("evidenceStatus", "partial")
+        .set("annotations", JSON.createArrayNode().add(outage)));
+    changes.forEach((name, change) ->
+        guards.add(new Guard(name, purl, purl, purl, change, "terminal", "review")));
+    guards.add(new Guard("violated-without-violation", purl, purl, purl,
+        none.deepCopy().put("policyVerdict", "violated"), "terminal", "deny"));
+
+    var receipt = read(base, "cases/02-clean-package.receipt.json");
+    var clean = read(base, "cases/02-clean-package.terminal.json");
+    var current = new AtomicReference<Guard>();
+    var app = new AtomicReference<Registry>();
+    var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    upstream.createContext("/v1/submissions", x -> {
+      var guard = current.get();
+      var report = clean.required("policyReport").<ObjectNode>deepCopy();
+      report.set("artifact", guard.reported());
+      report.setAll((ObjectNode) guard.reportChange());
+      if (x.getRequestMethod().equals("POST")) {
+        reply(x, 202, receipt.deepCopy().set("artifact", guard.submitted()));
+      } else if (x.getRequestURI().getPath().endsWith("/policy-report")) {
+        reply(x, 200, report);
+      } else {
+        var snapshot = clean.deepCopy();
+        snapshot.remove("policyReport");
+        snapshot.set("artifact", guard.scanned());
+        ((ObjectNode) snapshot.required("aggregateReport")).set("artifact", guard.scanned());
+        for (String field : List.of("policyVerdict", "evidenceStatus")) snapshot.set(field, report.get(field));
+        reply(x, 200, snapshot);
+      }
+    });
+    upstream.start();
+    var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+    http.createContext("/", x -> app.get().route(x));
+    http.start();
+    try (var gateway =
+        new ScintxClient(Config.local("http://127.0.0.1:" + upstream.getAddress().getPort()))) {
+      String origin = "http://127.0.0.1:" + http.getAddress().getPort();
+      var client = HttpClient.newHttpClient();
+      for (var guard : guards) {
+        current.set(guard);
+        app.set(new Registry(gateway, null, data.resolve(guard.name()), null));
+        var input = JSON.createObjectNode();
+        if (guard.submitted().has("contentMeta"))
+          input.put("filename", "package.jar").put("mediaType", "application/java-archive")
+              .put("contentBase64", Base64.getEncoder().encodeToString(file));
+        else input.set("artifact", guard.submitted());
+        var response = client.send(fixtureRequest(origin + "/jobs", input), HttpResponse.BodyHandlers.ofString());
+        check(response.statusCode() == 202, guard.name() + " accepted: " + response.body());
+        String id = JSON.readTree(response.body()).required("id").asText();
+        app.get().tick();
+        boolean published = "allow".equals(guard.action());
+        var listed = new ArrayList<String>();
+        send(client, origin, "/packages", null, 200).required("packages")
+            .forEach(row -> listed.add(row.required("jobId").asText()));
+        check(listed.equals(published ? List.of(id) : List.of()), guard.name() + " public catalog: " + listed);
+        var job = send(client, origin, "/jobs/" + id, null, 200);
+        check(job.required("visible").asBoolean() == published
+                && send(client, origin, "/api/scans", null, 200).at("/scans/0/visible").asBoolean() == published,
+            guard.name() + " job and scan visibility");
+        check(job.required("status").asText().equals(guard.status())
+                && Objects.equals(job.required("action").textValue(), guard.action()),
+            guard.name() + " outcome: " + job.path("status") + " " + job.path("action"));
+        if (guard.action() == null)
+          check(job.required("reason").asText().equals("Cannot verify the scanned artifact"),
+              guard.name() + " reason: " + job.path("reason"));
+      }
+    } finally {
+      http.stop(0);
+      upstream.stop(0);
+    }
+  }
+
+  /** The registry reads its mode from the environment, so this check needs its own process. */
+  private static void officialMode(Path data) throws Exception {
+    var command = new ProcessBuilder(
+        Path.of(System.getProperty("java.home"), "bin", "java").toString(),
+        "-cp", System.getProperty("java.class.path"), OfficialMode.class.getName(), data.toString());
+    command.environment().put("SCINTX_REFERENCE_MODE", "official");
+    var process = command.inheritIO().start();
+    try {
+      check(process.waitFor(60, TimeUnit.SECONDS) && process.exitValue() == 0, "official reference mode");
+    } finally {
+      process.destroyForcibly();
+    }
+  }
+
+  /** The reference fixture server reports any other package as clean, so it would be published. */
+  static final class OfficialMode {
+    public static void main(String[] args) throws Exception {
+      Path data = Files.createDirectories(Path.of(args[0]));
+      Files.writeString(data.resolve("outcomes.json"),
+          "{\"referenceMode\":\"official\",\"samples\":[{\"purl\":\"pkg:npm/lodash@4.18.0\"}]}");
+      var requests = new AtomicInteger();
+      var upstream = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      upstream.createContext("/", x -> {
+        requests.incrementAndGet();
+        reply(x, 500, JSON.createObjectNode());
+      });
+      upstream.start();
+      var http = HttpServer.create(new InetSocketAddress("127.0.0.1", 0), 0);
+      try (var gateway =
+          new ScintxClient(Config.local("http://127.0.0.1:" + upstream.getAddress().getPort()))) {
+        var app = new Registry(gateway, null, data.resolve("jobs"), null, data, data);
+        http.createContext("/", app::route);
+        http.start();
+        String origin = "http://127.0.0.1:" + http.getAddress().getPort();
+        var client = HttpClient.newHttpClient();
+        for (String purl : List.of("pkg:npm/lodash@4.18.1", "pkg:npm/lodash", " pkg:npm/lodash@4.18.0")) {
+          var input = JSON.createObjectNode().put("purl", purl);
+          for (String route : List.of("/jobs", "/api/check"))
+            check(send(client, origin, route, input.toString(), 422).path("error").asText()
+                .equals("Choose a package URL from the official M2 samples"), route + " refuses " + purl);
+        }
+        check(requests.get() == 0, "refused package URLs never reach the gateway");
+        check(send(client, origin, "/api/scans", null, 200).required("scans").isEmpty()
+            && send(client, origin, "/packages", null, 200).required("packages").isEmpty(),
+            "refused package URLs create no job or public release");
+        var reference = JSON.createObjectNode().put("purl", "pkg:npm/lodash@4.18.0");
+        send(client, origin, "/jobs", reference.toString(), 202);
+        check(requests.get() > 0, "a reference package URL reaches the gateway");
+      } finally {
+        http.stop(0);
+        upstream.stop(0);
+      }
+    }
+  }
+
   private static void uploads(Path base, Path data) throws Exception {
     var wire = new AtomicReference<byte[]>();
     var wireType = new AtomicReference<String>();
@@ -1449,6 +1621,8 @@ public final class RegistryTest {
     check(Registry.localRequest("127.0.0.1:8081", "http://127.0.0.1:8081"), "local form");
     check(!Registry.localRequest("other.invalid", null)
         && !Registry.localRequest("localhost", "http://other.invalid"), "host and origin");
+    publicationGuards(base, scratch.resolve("publication-guards"));
+    officialMode(scratch.resolve("official-mode"));
     uploads(base, scratch.resolve("upload-test"));
     resetAndDownloads(base, scratch.resolve("reset-test"));
     activityErrors(base, scratch.resolve("error-test"));

@@ -110,7 +110,7 @@ The demo uses one policy, [`package-publication`](../policies/package-publicatio
 
 A matching violation makes the verdict `violated`. If none match but one cannot be evaluated, the verdict is `undetermined`. Otherwise it is `satisfied`. Annotations never change the verdict. The [Eclipse M2 setup](OFFICIAL.md) uses the gateway's `baseline-security` policy, where an incomplete provider run is a violation.
 
-Conflicting reports produce an error and keep the release private. OpenJavaesque [maps the verdict](../backends/java/m2/README.md#from-verdict-to-decision) to Publish, Review or Deny. It also reviews a `satisfied` package when the report includes `needs-review` or `provider-run-incomplete`.
+Conflicting reports produce an error and keep the release private. A `satisfied` report that also lists a violation or an unresolved rule, or whose evaluation failed, contradicts itself, so it goes to review. OpenJavaesque [maps the verdict](../backends/java/m2/README.md#from-verdict-to-decision) to Publish, Review or Deny. It also reviews a `satisfied` package when the report includes `needs-review` or `provider-run-incomplete`.
 
 Replay mode and the Eclipse setup use the [same Eclipse examples](OFFICIAL.md#follow-a-decision). The [replay service](../scripts/serve-fixtures.py) also supports [additional sample inputs](../samples/README.md).
 
