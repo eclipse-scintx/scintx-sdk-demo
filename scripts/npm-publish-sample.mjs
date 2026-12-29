@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Alejandro N Rivera
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
 // SPDX-License-Identifier: EPL-2.0
 //
 // Publish a sample archive to The Node Lode's npm endpoint exactly as `npm publish <tarball>` would,

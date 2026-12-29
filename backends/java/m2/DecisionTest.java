@@ -1,4 +1,4 @@
-// Copyright (c) 2026 Alejandro N Rivera
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
 // SPDX-License-Identifier: EPL-2.0
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
