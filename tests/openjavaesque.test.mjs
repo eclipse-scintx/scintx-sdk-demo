@@ -23,6 +23,7 @@ test("the walkthrough and inspector agree on Java types without altering the gat
     assert.match(scan, /<button class="severity-info" aria-label="Explain Optional severity" aria-describedby="severity-note">/)
     assert.match(scan, /<span id="severity-note" role="tooltip" hidden>/)
     assert.equal(scan.match(/class="severity-info"/g).length, 1)
+    assert.ok(scan.indexOf('class="severity-info"') < scan.indexOf('data-answer="highestSeverity"'))
     assert.ok(plain(scan).includes(level ? `Here it holds ${level.toUpperCase()}` : "No recognized severity"))
     assert.doesNotMatch(answers(summary, "policy"), /Optional/)
     assert.ok(inspector({summary}, "summary").includes(`data-field="highestSeverity">${expected}`))

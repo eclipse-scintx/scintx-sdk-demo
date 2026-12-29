@@ -445,7 +445,7 @@ mark[data-sdk]:is(:hover, :focus-visible, [aria-describedby]) { background: var(
 .answers code { font-size: 13.5px }
 .answers dd { flex: none; color: var(--accent); margin: 0; font-weight: 600 }
 .answers > div:has(.severity-help) { position: relative; flex-wrap: wrap; gap: 6px 12px }
-.answers dd:has(.severity-help) { display: flex; align-items: center; gap: 3px }
+.answers dd:has(.severity-help) { display: flex; align-items: center; gap: 3px; margin-inline-start: auto }
 .severity-info {
   display: grid;
   place-items: center;

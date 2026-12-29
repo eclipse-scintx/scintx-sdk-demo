@@ -157,7 +157,7 @@ export function answers(summary, group) {
   return `<dl class="answers" aria-label="${scan ? "Submission" : "Policy report"} helper results">
     ${rows.filter(show).map(([key, method]) => `<div>
       <dt><code>${scan ? "scan" : "report"}.${highlight(method, group)}</code></dt>
-      <dd><code data-answer="${key}">${e(javaValue(summary, key))}</code>${key === "highestSeverity" ? severityHelp(summary[key]) : ""}</dd>
+      <dd>${key === "highestSeverity" ? severityHelp(summary[key]) : ""}<code data-answer="${key}">${e(javaValue(summary, key))}</code></dd>
     </div>`).join("")}
   </dl>`
 }
