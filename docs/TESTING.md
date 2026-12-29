@@ -2,7 +2,11 @@
 
 ## Check a running demo
 
-After [starting the default demo](M2-REFERENCE.md#start-the-apps), run `docker compose ps`. The gateway, provider service, three registries and sample catalog should all be healthy. Follow the [review walkthrough](RUNBOOK.md#follow-a-package-through-review) and check that all three registries keep the release private.
+After [starting the default demo](M2-REFERENCE.md#start-the-apps), run `docker compose ps`. The gateway, provider service, three registries and sample catalog should all be healthy. Compare the starter scans with the [expected output](EXPECTED-OUTPUT.md).
+
+In [OpenJavaesque](RUNBOOK.md#check-a-package-in-openjavaesque), choose **Run check** for `folio-preview@1.4.0`. Without opening any details, verify the SDK call, two provider findings, the `satisfied` verdict and the registry's shift from Publish to Review for `needs-review`.
+
+Only **Submit for publication** should add a job to **Submissions**. Confirm the release appears under **In review** and stays out of **Published**. Then [compare one release across all three apps](RUNBOOK.md#compare-one-release-across-all-three-apps).
 
 ## Test a registry
 
@@ -16,7 +20,7 @@ docker compose run --build --rm test-python
 
 | Suite | What it checks |
 | --- | --- |
-| [Java](../backends/java/m2/RegistryTest.java) | Scanner results, publication actions, restarts and uploads |
+| [Java](../backends/java/m2/RegistryTest.java) | SDK helper values, verdict mapping, annotations, policy rule marks, timeouts, restarts and uploads |
 | [Node](../backends/typescript/m2/server.test.mjs) | npm metadata, tarball access, polling and fragmented uploads |
 | [Python](../backends/python/m2/test_registry.py) | Upload records, SDK callbacks, sample files and catalog seeding |
 

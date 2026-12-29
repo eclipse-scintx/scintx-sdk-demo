@@ -79,7 +79,7 @@
     "query": "",
     "body": {
       "package": {
-        "purl": "pkg:maven/org.example.inkwell/quartz-keymap@0.9.4"
+        "purl": "pkg:maven/org.example.inkwell/atlas-export@3.1.0"
       }
     },
     "status": 200,
@@ -92,18 +92,55 @@
     "query": "",
     "body": {
       "coordinates": [
-        "pkg:maven/org.example.inkwell/quartz-keymap@0.9.4"
+        "pkg:maven/org.example.inkwell/atlas-export@3.1.0"
       ]
     },
     "status": 200,
     "response": [
       {
-        "coordinates": "pkg:maven/org.example.inkwell/quartz-keymap@0.9.4",
+        "coordinates": "pkg:maven/org.example.inkwell/atlas-export@3.1.0",
         "vulnerabilities": [
           {
-            "id": "DEMO-OSS-J02",
-            "title": "Inactive legacy key binding remains documented",
-            "cvssScore": 0
+            "id": "DEMO-OSS-J05",
+            "title": "Export can write outside the workspace",
+            "cvssScore": 9.1
+          }
+        ]
+      }
+    ]
+  },
+  {
+    "provider": "osv",
+    "method": "POST",
+    "path": "/v1/query",
+    "query": "",
+    "body": {
+      "package": {
+        "purl": "pkg:maven/org.example.inkwell/atlas-export@3.2.0"
+      }
+    },
+    "status": 200,
+    "response": {}
+  },
+  {
+    "provider": "ossindex",
+    "method": "POST",
+    "path": "/api/v3/component-report",
+    "query": "",
+    "body": {
+      "coordinates": [
+        "pkg:maven/org.example.inkwell/atlas-export@3.2.0"
+      ]
+    },
+    "status": 200,
+    "response": [
+      {
+        "coordinates": "pkg:maven/org.example.inkwell/atlas-export@3.2.0",
+        "vulnerabilities": [
+          {
+            "id": "DEMO-OSS-J05",
+            "title": "Export can write outside the workspace",
+            "cvssScore": 9.1
           }
         ]
       }
@@ -164,10 +201,8 @@
     "query": "",
     "body": {
       "package": {
-        "ecosystem": "VSCode",
-        "name": "brassworks.brass-indent"
-      },
-      "version": "1.2.0"
+        "purl": "pkg:maven/org.example.inkwell/brass-indent@1.2.0"
+      }
     },
     "status": 200,
     "response": {
@@ -175,10 +210,28 @@
         {
           "id": "MAL-2099-7601",
           "modified": "2026-10-01T00:00:00Z",
-          "summary": "Synthetic malware finding in the extension release"
+          "summary": "Synthetic malware finding in the package release"
         }
       ]
     }
+  },
+  {
+    "provider": "ossindex",
+    "method": "POST",
+    "path": "/api/v3/component-report",
+    "query": "",
+    "body": {
+      "coordinates": [
+        "pkg:maven/org.example.inkwell/brass-indent@1.2.0"
+      ]
+    },
+    "status": 200,
+    "response": [
+      {
+        "coordinates": "pkg:maven/org.example.inkwell/brass-indent@1.2.0",
+        "vulnerabilities": []
+      }
+    ]
   },
   {
     "provider": "osv",

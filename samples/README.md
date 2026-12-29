@@ -2,9 +2,11 @@
 
 ## Try a publication outcome
 
-[Start the registries with Docker Compose](../docs/M2-REFERENCE.md#start-the-apps). In any registry, open **Admin** and choose **New submission**. Enter a PURL from the table under **Package URL** and select **Submit package**. Each registry uses its own SDK to send the package to SCINTX.
+[Start the registries](../docs/M2-REFERENCE.md#start-the-apps). Choose **Custom input** in OpenJavaesque or **Admin** and **New submission** in The Node Lode and The Pip Stop. Enter a PURL from the table under **Package URL** and submit it for publication.
 
 The default demo uses synthetic packages and recorded findings. You can download all the sample archives here, including those the registries keep private.
+
+OpenJavaesque has no `defer` action. It reviews every package that these tables mark as deferred.
 
 | PURL publication status | Package URL | Archive for the deferred upload test |
 | --- | --- | --- |
@@ -13,9 +15,9 @@ The default demo uses synthetic packages and recorded findings. You can download
 | Denied (`deny`) | `pkg:npm/scintx-demo-deny@1.0.0` | [scintx-demo-deny-1.0.0.tgz](scintx-demo-deny-1.0.0.tgz) |
 | Deferred (`defer`) | `pkg:npm/scintx-demo-defer@1.0.0` | [scintx-demo-defer-1.0.0.tgz](scintx-demo-defer-1.0.0.tgz) |
 
-Open the new scan in **Admin** and expand **Provider Report**. Both providers return no findings in the allow example. The review example has a high-severity OSS Index finding. The deny example has a critical OSV finding. In the defer example, OSV finishes but OSS Index returns an authentication error.
+Open the new scan to compare the provider results. Both providers return no findings in the allow example. The review example has a high-severity OSS Index finding. The deny example has a critical OSV finding. In the defer example, OSV finishes but OSS Index returns an authentication error.
 
-Start a **New submission** and choose **File upload** to submit the matching archive, or paste its SHA-256 into **Digest**. All four archives and their digests produce **Deferred**. The providers need a package URL, and the gateway doesn't look one up from a filename or hash.
+You can also upload the matching archive or submit its SHA-256 as a digest. The Node Lode and The Pip Stop defer all of them, and OpenJavaesque reviews them. The providers need a package URL, and the gateway doesn't look one up from a filename or hash.
 
 | Archive | SHA-256 |
 | --- | --- |
@@ -28,18 +30,21 @@ The [sample manifest](outcomes.json) also lists SHA-384 and SHA-512 values. The 
 
 ## Scans included with each registry
 
-**Packages** shows the three published starter packages. **Admin** shows all eight starter scans, including one in review, one denied and three deferred. Manual submissions appear in the same scan history.
+**Packages** shows the three published starter packages. **Admin**, or **Submissions** in OpenJavaesque, shows all eight starter scans, including private ones. Manual submissions appear in the same list.
 
-| Registry | Example scan | What to inspect in Provider Report |
+| Registry | Example scan | What to inspect |
 | --- | --- | --- |
 | OpenJavaesque | Canopy Outline | The registry publishes despite a low-severity OSV finding. |
-| OpenJavaesque | Brass Indent | OSV reports a critical malware finding in the extension. The registry denies publication. |
+| OpenJavaesque | Folio Preview | The verdict is `satisfied`. The registry holds the package for review because of `needs-review`. |
+| OpenJavaesque | Glyph Bridge | OSS Index fails authentication. The registry acts on `provider-run-incomplete` even though the policy is satisfied. |
+| OpenJavaesque | Atlas Export 3.1.0 and 3.2.0 | OSS Index reports the same critical finding for both. The [policy](../policies/package-publication.yaml) accepts it for 3.1.0 only, so the registry publishes 3.1.0 and denies 3.2.0. |
+| OpenJavaesque | Brass Indent | OSV reports a critical malware finding in the package. The registry denies publication. |
 | The Node Lode | Lode Route Table | OSS Index reports high- and medium-severity findings. The package goes into review. |
 | The Node Lode | Lode Schema Lens | Both provider calls fail. The registry defers publication. |
 | The Pip Stop | Tallyfinch Schema | A medium OSS Index finding and a failed OSV check produce partial evidence and a deferral. |
 | The Pip Stop | Pip Stop wheel SHA-512 | The report retains the supplied hash and records unsupported input. |
 
-Choose **Provider Report** to see the normalized checks, errors and findings. The current adapters return `null` for `providerVerdict`. The publication badge shows the registry’s decision. All 24 inputs are listed in the [seed manifest](catalog.json).
+Open **JSON** in OpenJavaesque or **Provider Report** in the other registries to see the normalized checks, errors and findings. The current adapters return `null` for `providerVerdict`. The gateway evaluates the findings and reports a separate `policyVerdict`. All 24 inputs are listed in the [seed manifest](catalog.json).
 
 ## Other package URLs
 
@@ -58,7 +63,7 @@ Upload any of these files or paste its digest below. The registry saves the evid
 
 | File | Contents | Size |
 | --- | --- | ---: |
-| [OpenJavaesque color theme](openjavaesque-theme-0.0.1.vsix) | VSIX with a declarative editor theme | 3,306 bytes |
+| [OpenJavaesque package](openjavaesque-demo-0.0.1.jar) | JAR with Maven coordinates and a properties file | 669 bytes |
 | [Node Lode package](node-lode-demo-0.0.1.tgz) | Private npm package with a JSON data file | 224 bytes |
 | [Pip Stop wheel](pip_stop_demo-0.0.1-py3-none-any.whl) | Pure-Python wheel with no dependencies | 1,271 bytes |
 
@@ -66,10 +71,10 @@ Upload any of these files or paste its digest below. The registry saves the evid
 
 Run `docker compose run --build --rm test-python` from the demo root. The test [rebuilds the archives](build_catalog.py) in a temporary directory and compares the bytes and [catalog](catalog.json) digests. It never installs the sample packages.
 
-**OpenJavaesque VSIX · SHA-256**
+**OpenJavaesque JAR · SHA-256**
 
 ```text
-sha256:ac36bec56a889742ceb06ee755d3bff7adf27a14909cb2e4008b820c30a86a86
+sha256:c9b95c9bb48fdf9e8215edf01180bb0db34f35b12c17ba4b62d01a1770e71df6
 ```
 
 **Node Lode package · SHA-384**

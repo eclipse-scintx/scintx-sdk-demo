@@ -1,0 +1,502 @@
+{
+  "id": "ccd50397-05a9-490d-b94d-d91fc850b7a9",
+  "createdAt": "2026-12-29T04:07:02.057592626Z",
+  "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0",
+  "filename": null,
+  "inputKind": "purl",
+  "monitor": "registry-polling",
+  "status": "terminal",
+  "visible": false,
+  "submissionId": "submission-b633e51c61658dd6f48d0b83794ace8f",
+  "action": "review",
+  "reason": "The policy is satisfied. OpenJavaesque chooses to review packages annotated needs-review.",
+  "snapshot": {
+    "schemaVersion": "1",
+    "id": "submission-b633e51c61658dd6f48d0b83794ace8f",
+    "status": "completed",
+    "reason": "all_providers_completed",
+    "attempts": 1,
+    "acceptedAt": "2026-12-29T04:07:02.060288157Z",
+    "completedAt": "2026-12-29T04:07:02.06339099Z",
+    "artifact": {
+      "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+    },
+    "policy": {
+      "id": "package-publication",
+      "version": "1.0.0"
+    },
+    "providerSummary": {
+      "selected": 2,
+      "completed": 2,
+      "partial": 0,
+      "undetermined": 0,
+      "errored": 0
+    },
+    "evidenceStatus": "complete",
+    "policyVerdict": "satisfied",
+    "reports": [
+      {
+        "schemaVersion": "1",
+        "id": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+        "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+        "provider": "osv",
+        "adapterVersion": "1.0.0",
+        "capabilities": {
+          "threats": {
+            "status": "completed",
+            "checks": {
+              "malware": {
+                "status": "evaluated",
+                "findings": []
+              }
+            }
+          },
+          "vulnerabilities": {
+            "status": "completed",
+            "checks": {
+              "known-vulnerabilities": {
+                "status": "evaluated",
+                "findings": [
+                  {
+                    "id": "DEMO-OSV-J03",
+                    "type": "vulnerability",
+                    "severity": "high",
+                    "title": "Preview can reuse stale workspace permissions",
+                    "artifact": {
+                      "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+                    },
+                    "identifiers": [
+                      "DEMO-OSV-J03"
+                    ],
+                    "metadata": {
+                      "databaseSpecific": {
+                        "severity": "HIGH"
+                      },
+                      "modified": "2026-10-01T00:00:00Z"
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "providerVerdict": null,
+        "responseMetadata": {
+          "endpoint": "http://providers:8081",
+          "pageCount": 1,
+          "queryPurl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+        }
+      },
+      {
+        "schemaVersion": "1",
+        "id": "report-submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+        "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+        "provider": "ossindex",
+        "adapterVersion": "1.0.0",
+        "capabilities": {
+          "vulnerabilities": {
+            "status": "completed",
+            "checks": {
+              "known-vulnerabilities": {
+                "status": "evaluated",
+                "findings": [
+                  {
+                    "id": "DEMO-OSS-J03",
+                    "type": "vulnerability",
+                    "severity": "low",
+                    "title": "Preview metadata is visible after a workspace switch",
+                    "artifact": {
+                      "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+                    },
+                    "identifiers": [
+                      "DEMO-OSS-J03"
+                    ],
+                    "metadata": {
+                      "componentCoordinates": "pkg:maven/org.example.inkwell/folio-preview@1.4.0",
+                      "cvssScore": 3.1
+                    }
+                  }
+                ]
+              }
+            }
+          }
+        },
+        "providerVerdict": null,
+        "responseMetadata": {
+          "componentCount": 1,
+          "endpoint": "http://providers:8081",
+          "queriedCoordinate": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+        }
+      }
+    ],
+    "aggregateReport": {
+      "schemaVersion": "1",
+      "id": "aggregate-submission-b633e51c61658dd6f48d0b83794ace8f",
+      "submission": {
+        "id": "submission-b633e51c61658dd6f48d0b83794ace8f",
+        "acceptedAt": "2026-12-29T04:07:02.060288157Z"
+      },
+      "artifact": {
+        "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+      },
+      "gateway": {
+        "instanceId": "registry-demo",
+        "version": "0.1.0",
+        "configuration": {
+          "revision": "15d6a9e3961a",
+          "snapshotRef": "config-snapshot-15d6a9e3961a"
+        }
+      },
+      "policy": {
+        "id": "package-publication",
+        "version": "1.0.0",
+        "capabilities": [
+          "threats",
+          "vulnerabilities"
+        ],
+        "evaluationDeadlineMs": 120000
+      },
+      "providers": [
+        {
+          "slug": "osv",
+          "adapterVersion": "1.0.0",
+          "available": true,
+          "eligible": true,
+          "selected": true,
+          "matched_capabilities": [
+            "threats",
+            "vulnerabilities"
+          ],
+          "reasons": [],
+          "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1"
+        },
+        {
+          "slug": "ossindex",
+          "adapterVersion": "1.0.0",
+          "available": true,
+          "eligible": true,
+          "selected": true,
+          "matched_capabilities": [
+            "vulnerabilities"
+          ],
+          "reasons": [],
+          "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1"
+        }
+      ],
+      "providerRuns": [
+        {
+          "id": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+          "provider": "osv",
+          "status": "completed",
+          "startedAt": "2026-12-29T04:07:02.060288157Z",
+          "completedAt": "2026-12-29T04:07:02.06339099Z",
+          "durationMs": 3,
+          "reportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1"
+        },
+        {
+          "id": "submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+          "provider": "ossindex",
+          "status": "completed",
+          "startedAt": "2026-12-29T04:07:02.060288157Z",
+          "completedAt": "2026-12-29T04:07:02.06339099Z",
+          "durationMs": 3,
+          "reportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1"
+        }
+      ],
+      "providerReports": [
+        {
+          "schemaVersion": "1",
+          "id": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+          "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+          "provider": "osv",
+          "adapterVersion": "1.0.0",
+          "capabilities": {
+            "threats": {
+              "status": "completed",
+              "checks": {
+                "malware": {
+                  "status": "evaluated",
+                  "findings": []
+                }
+              }
+            },
+            "vulnerabilities": {
+              "status": "completed",
+              "checks": {
+                "known-vulnerabilities": {
+                  "status": "evaluated",
+                  "findings": [
+                    {
+                      "id": "DEMO-OSV-J03",
+                      "type": "vulnerability",
+                      "severity": "high",
+                      "title": "Preview can reuse stale workspace permissions",
+                      "artifact": {
+                        "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+                      },
+                      "identifiers": [
+                        "DEMO-OSV-J03"
+                      ],
+                      "metadata": {
+                        "databaseSpecific": {
+                          "severity": "HIGH"
+                        },
+                        "modified": "2026-10-01T00:00:00Z"
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "providerVerdict": null,
+          "responseMetadata": {
+            "endpoint": "http://providers:8081",
+            "pageCount": 1,
+            "queryPurl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+          }
+        },
+        {
+          "schemaVersion": "1",
+          "id": "report-submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+          "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+          "provider": "ossindex",
+          "adapterVersion": "1.0.0",
+          "capabilities": {
+            "vulnerabilities": {
+              "status": "completed",
+              "checks": {
+                "known-vulnerabilities": {
+                  "status": "evaluated",
+                  "findings": [
+                    {
+                      "id": "DEMO-OSS-J03",
+                      "type": "vulnerability",
+                      "severity": "low",
+                      "title": "Preview metadata is visible after a workspace switch",
+                      "artifact": {
+                        "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+                      },
+                      "identifiers": [
+                        "DEMO-OSS-J03"
+                      ],
+                      "metadata": {
+                        "componentCoordinates": "pkg:maven/org.example.inkwell/folio-preview@1.4.0",
+                        "cvssScore": 3.1
+                      }
+                    }
+                  ]
+                }
+              }
+            }
+          },
+          "providerVerdict": null,
+          "responseMetadata": {
+            "componentCount": 1,
+            "endpoint": "http://providers:8081",
+            "queriedCoordinate": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+          }
+        }
+      ]
+    },
+    "policyReport": {
+      "schemaVersion": "1",
+      "id": "policy-report-submission-b633e51c61658dd6f48d0b83794ace8f",
+      "submissionId": "submission-b633e51c61658dd6f48d0b83794ace8f",
+      "aggregateReportId": "aggregate-submission-b633e51c61658dd6f48d0b83794ace8f",
+      "policy": {
+        "id": "package-publication",
+        "version": "1.0.0"
+      },
+      "artifact": {
+        "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+      },
+      "evaluationStatus": "completed",
+      "evidenceStatus": "complete",
+      "policyVerdict": "satisfied",
+      "violations": [],
+      "annotations": [
+        {
+          "id": "needs-review",
+          "description": "High-severity vulnerability needs a maintainer decision",
+          "matches": [
+            {
+              "artifact": {
+                "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+              },
+              "evidence": [
+                {
+                  "type": "finding",
+                  "capability": "vulnerabilities",
+                  "check": "known-vulnerabilities",
+                  "provider": "osv",
+                  "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+                  "providerReportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+                  "findingId": "DEMO-OSV-J03"
+                }
+              ]
+            }
+          ]
+        }
+      ]
+    }
+  },
+  "gatewayStatus": "completed",
+  "gatewayPolicyVerdict": "satisfied",
+  "gatewayEvidenceStatus": "complete",
+  "policyReport": {
+    "schemaVersion": "1",
+    "id": "policy-report-submission-b633e51c61658dd6f48d0b83794ace8f",
+    "submissionId": "submission-b633e51c61658dd6f48d0b83794ace8f",
+    "aggregateReportId": "aggregate-submission-b633e51c61658dd6f48d0b83794ace8f",
+    "policy": {
+      "id": "package-publication",
+      "version": "1.0.0"
+    },
+    "artifact": {
+      "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+    },
+    "evaluationStatus": "completed",
+    "evidenceStatus": "complete",
+    "policyVerdict": "satisfied",
+    "violations": [],
+    "annotations": [
+      {
+        "id": "needs-review",
+        "description": "High-severity vulnerability needs a maintainer decision",
+        "matches": [
+          {
+            "artifact": {
+              "purl": "pkg:maven/org.example.inkwell/folio-preview@1.4.0"
+            },
+            "evidence": [
+              {
+                "type": "finding",
+                "capability": "vulnerabilities",
+                "check": "known-vulnerabilities",
+                "provider": "osv",
+                "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+                "providerReportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+                "findingId": "DEMO-OSV-J03"
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "policyRules": {
+    "available": true,
+    "rules": [
+      {
+        "id": "known-malware",
+        "type": "violation",
+        "mark": "not_matched"
+      },
+      {
+        "id": "critical-vulnerability",
+        "type": "violation",
+        "mark": "not_matched"
+      },
+      {
+        "id": "needs-review",
+        "type": "annotation",
+        "mark": "matched"
+      },
+      {
+        "id": "accepted-risk",
+        "type": "annotation",
+        "mark": "not_reported"
+      },
+      {
+        "id": "provider-run-incomplete",
+        "type": "annotation",
+        "mark": "not_reported"
+      },
+      {
+        "id": "vulnerabilities-not-covered",
+        "type": "annotation",
+        "mark": "not_reported"
+      }
+    ]
+  },
+  "decision": {
+    "byVerdict": "allow",
+    "action": "review",
+    "basis": "annotation",
+    "rule": "needs-review",
+    "reason": "The policy is satisfied. OpenJavaesque chooses to review packages annotated needs-review.",
+    "at": "2026-12-29T04:07:02.152234263Z"
+  },
+  "rule": "needs-review",
+  "evidence": [
+    {
+      "provider": "osv",
+      "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+      "reportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+      "capability": "threats",
+      "capabilityStatus": "completed",
+      "check": "malware",
+      "status": "evaluated",
+      "findings": []
+    },
+    {
+      "provider": "osv",
+      "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+      "reportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-osv-1",
+      "capability": "vulnerabilities",
+      "capabilityStatus": "completed",
+      "check": "known-vulnerabilities",
+      "status": "evaluated",
+      "findings": [
+        {
+          "id": "DEMO-OSV-J03",
+          "severity": "high"
+        }
+      ]
+    },
+    {
+      "provider": "ossindex",
+      "providerRunId": "submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+      "reportId": "report-submission-b633e51c61658dd6f48d0b83794ace8f-ossindex-1",
+      "capability": "vulnerabilities",
+      "capabilityStatus": "completed",
+      "check": "known-vulnerabilities",
+      "status": "evaluated",
+      "findings": [
+        {
+          "id": "DEMO-OSS-J03",
+          "severity": "low"
+        }
+      ]
+    }
+  ],
+  "activity": [
+    {
+      "kind": "submitted",
+      "at": "2026-12-29T04:07:02.061805280Z"
+    },
+    {
+      "kind": "registry_poll",
+      "at": "2026-12-29T04:07:02.139666927Z",
+      "count": 1
+    },
+    {
+      "kind": "decision",
+      "at": "2026-12-29T04:07:02.152261602Z",
+      "detail": "review"
+    }
+  ],
+  "seeded": true,
+  "summary": {
+    "findings": 2,
+    "highestSeverity": "high",
+    "highOrWorse": true,
+    "completeCoverage": true,
+    "policyVerdict": "SATISFIED",
+    "evidenceStatus": "COMPLETE",
+    "violations": 0,
+    "annotations": 1,
+    "unresolvedRules": 0
+  }
+}

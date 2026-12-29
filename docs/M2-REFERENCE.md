@@ -12,12 +12,14 @@ The first build downloads the [pinned sources](#matching-source-revisions), imag
 
 | Service | Default address | Integration |
 | --- | --- | --- |
-| OpenJavaesque | [localhost:8081](http://localhost:8081/) | Java scanner and worker |
+| OpenJavaesque | [localhost:8081](http://localhost:8081/) | Java SDK assessments and a publication worker |
 | The Node Lode | [localhost:8082](http://localhost:8082/) | Node host with the TypeScript SDK |
 | The Pip Stop | [localhost:8083](http://localhost:8083/) | Python upload handler and worker |
 | Gateway | [localhost:8080/readyz](http://localhost:8080/readyz) | Readiness check |
 
-Keep the demo on localhost. Anyone with access can open **Admin** without signing in. Follow the [browser walkthrough](RUNBOOK.md#follow-a-package-through-review) or [submit a job with curl](#registry-http-api).
+Keep the demo on localhost. Anyone with access can submit packages without signing in. [Check a package in OpenJavaesque](RUNBOOK.md#check-a-package-in-openjavaesque), [follow a package through review](RUNBOOK.md#follow-a-package-through-review) or [submit a job with curl](#registry-http-api).
+
+Compare the starter scans with the [expected output](EXPECTED-OUTPUT.md). Run `docker compose down` to stop the demo and keep its saved jobs.
 
 ### Settings
 
@@ -52,8 +54,16 @@ The form accepts SHA-256, SHA-384 and SHA-512 with or without the algorithm pref
 | `GET /api/examples` | Look up starter job IDs. |
 | `GET /packages` | List published releases. |
 | `GET /api/registry` | Read the language, name and monitoring mode. |
-| `GET /api/registry-source` | Inspect the code in **SDK snippets**. Node also serves `/api/plugin-source`. |
+| `GET /api/registry-source` | Read the source behind the code excerpts. Node also serves `/api/plugin-source`. Java also serves `/api/gateway-source`, `/api/decision-source` and `/api/policy-source`. |
 | `POST /api/reset-submissions` | Send `{"confirm":true}` to clear manual jobs in this registry. Starter jobs, other registries and gateway records remain. |
+
+OpenJavaesque adds three routes for the Java SDK demo.
+
+| Route | Result |
+| --- | --- |
+| `GET /api/gateway` | Check gateway health and readiness through the Java client. |
+| `POST /api/check` | [Evaluate a package URL or digest](../backends/java/m2/README.md#check-a-package-in-one-call) or resume by gateway submission ID. The registry previews the decision without saving a job. |
+| `GET /api/policy` | Read the mounted policy file and its rule descriptions. |
 
 ## Gateway operations
 
@@ -76,7 +86,20 @@ The registry saves the ID from the receipt before polling. A `Location` header c
 
 ## Gateway policy report
 
-The demos use `baseline-security`. Conflicting reports produce an error and keep the release private. Otherwise, the following rules apply in order.
+The default demo uses one policy, [`package-publication`](../policies/package-publication.yaml). The gateway reads the file for evaluation and OpenJavaesque reads it for display. Change the `version` with each edit and run `docker compose restart gateway java`. Saved jobs keep their original reports. OpenJavaesque cannot detect edits made without a version change.
+
+| Rule | Type | Matches when | Example |
+| --- | --- | --- | --- |
+| `known-malware` | Violation | The malware check has any finding | `brass-indent@1.2.0` |
+| `critical-vulnerability` | Violation | A vulnerability is critical and has no accepted exception | `atlas-export@3.2.0` |
+| `needs-review` | Annotation | A vulnerability is high severity | `folio-preview@1.4.0` |
+| `accepted-risk` | Annotation | The accepted finding appears in the exact release it was accepted for | `atlas-export@3.1.0` |
+| `provider-run-incomplete` | Annotation | OSV or OSS Index did not finish its checks | `glyph-bridge@0.6.3` |
+| `vulnerabilities-not-covered` | Annotation | No provider completed a vulnerability check | Any file or digest |
+
+A matching violation makes the verdict `violated`. If none match but one cannot be evaluated, the verdict is `undetermined`. Otherwise it is `satisfied`. Annotations never change the verdict. The [Eclipse M2 setup](OFFICIAL.md) uses the gateway's `baseline-security` policy, where an incomplete provider run is a violation.
+
+Each registry turns the gateway's report into its own publication action. Conflicting reports produce an error and keep the release private. OpenJavaesque [maps the verdict](../backends/java/m2/README.md#from-verdict-to-decision) to Publish, Review or Deny. It also reviews a `satisfied` package when the report includes `needs-review` or `provider-run-incomplete`. In The Node Lode and The Pip Stop, the following rules apply in order.
 
 1. **Deny** if the verdict is `violated` and any violation differs from `provider-run-incomplete`.
 2. **Defer** if the verdict is not `satisfied` or the evidence is incomplete.
@@ -87,10 +110,22 @@ Both setups replay the [same Eclipse examples](OFFICIAL.md#follow-a-decision). T
 
 ## Before a production rollout
 
-- Check live provider coverage, quotas and failures for each ecosystem and input type. Files and digests need adapters that can assess them.
-- Require authentication and authorization for operator views, code previews and resets. A gateway token protects gateway calls only.
-- Verify the target registry enforces the same visibility rules on uploads, metadata, downloads, quarantine and administrator actions.
-- Test concurrent workers, restarts and storage failures. Each demo uses one worker and local storage. Define how to handle lost receipts, deadlines, retries, manual review and audit history.
+These registries are samples. They show how to call SCINTX and act on its verdict, and they leave out the following work.
+
+| Area | In the demo | Before production |
+| --- | --- | --- |
+| Access | Anyone who can reach a registry can submit, read every job and reset manual submissions. | Add sign-in and roles for publishers, reviewers and operators. A gateway token protects gateway calls only. Use HTTPS for them. |
+| Storage and workers | One process keeps jobs on a local volume and runs one worker. | Use durable shared storage with backups. Let several workers claim jobs safely, and test restarts and storage failures. |
+| Lost receipts | The job stays private and nobody is notified. | Alert an operator and decide who may submit again, because the gateway may already have accepted the package. |
+| Providers | OSV and OSS Index responses are recorded, with no accounts or limits. | Supply real credentials through a secret store. Plan for quotas, rate limits and outages, and check coverage for each ecosystem. |
+| Files and digests | Neither provider can check them, so they never become public. | Add a provider that can assess file contents, or require a package URL and verify that it matches the uploaded file. |
+| Review and appeal | Review keeps a package private. No one can approve it or appeal a denial. | Add a review queue, record who decided and why, and give publishers a way to appeal. |
+| New findings | A package is checked once, before publication. | Check published packages again on a schedule and when advisories change. Decide when to warn, quarantine or remove. |
+| Policy changes | The gateway reads the policy at startup. Saved jobs keep their original report. | Review policy edits like code and change the version each time. Decide whether existing packages need another check. |
+| Accepted risks | An exception is a line in the policy file and never expires. | Record an owner, a reason and an expiry date for each exception. |
+| Audit | A job records its report, decision and time. A reset deletes manual jobs. | Keep an append-only history of verdicts, decisions, overrides and policy versions. |
+
+Apply the same visibility rules to uploads, metadata, downloads and administrator actions in your registry.
 
 ## Matching source revisions
 

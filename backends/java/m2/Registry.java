@@ -1,25 +1,24 @@
-// Copyright (c) 2026 Alejandro N Rivera
+// Copyright (c) 2026 Contributors to the Eclipse Foundation
 // SPDX-License-Identifier: EPL-2.0
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.node.ArrayNode;
 import com.fasterxml.jackson.databind.node.ObjectNode;
 import com.sun.net.httpserver.*;
-// snippet:start imports
 import org.eclipse.scintx.sdk.AmbiguousSubmissionException;
 import org.eclipse.scintx.sdk.Artifact.ArtifactInput;
 import org.eclipse.scintx.sdk.Artifact.ContentArtifact;
 import org.eclipse.scintx.sdk.Artifact.DigestArtifact;
 import org.eclipse.scintx.sdk.Artifact.PurlArtifact;
+import org.eclipse.scintx.sdk.Assessments.Assessment;
 import org.eclipse.scintx.sdk.Config;
 import org.eclipse.scintx.sdk.HttpStatusException;
-import org.eclipse.scintx.sdk.Policy.EvidenceStatus;
 import org.eclipse.scintx.sdk.Policy.PolicyReport;
-import org.eclipse.scintx.sdk.Policy.PolicyVerdict;
-import org.eclipse.scintx.sdk.Policy.TriggeredRule;
+import org.eclipse.scintx.sdk.PollTimeoutException;
 import org.eclipse.scintx.sdk.ProtocolException;
-import org.eclipse.scintx.sdk.Submission;
+import org.eclipse.scintx.sdk.RequestTimeoutException;
 import org.eclipse.scintx.sdk.ScintxClient;
-// snippet:end imports
+import org.eclipse.scintx.sdk.Submission;
+import org.eclipse.scintx.sdk.WaitOptions;
 import java.io.*;
 import java.net.*;
 import java.nio.channels.Channels;
@@ -29,12 +28,12 @@ import java.nio.file.*;
 import java.time.*;
 import java.util.*;
 import java.util.concurrent.*;
-import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
- * OpenJavaesque saves each scan job in an atomically replaced file. A worker polls the
- * scanner and uses the result to decide whether to publish the extension.
+ * A sample registry that publishes a package only after SCINTX has checked it. This class keeps the
+ * saved jobs, worker, uploads and HTTP routes. {@link GatewayReview} talks to the gateway and
+ * {@link DecisionMapping} turns the policy verdict into a decision.
  */
 public final class Registry {
   private static final com.fasterxml.jackson.databind.ObjectMapper JSON = ScintxClient.jsonMapper();
@@ -44,17 +43,30 @@ public final class Registry {
   private static final String MONITOR = "registry-polling";
   private static final Map<String, String> UI_ASSETS =
       Map.of(
-          "/activity.mjs", "text/javascript; charset=utf-8",
-          "/catalog.mjs", "text/javascript; charset=utf-8",
-          "/registry.css", "text/css; charset=utf-8");
+          "/workbench.mjs", "text/javascript; charset=utf-8",
+          "/source.mjs", "text/javascript; charset=utf-8",
+          "/sdk-preview.mjs", "text/javascript; charset=utf-8",
+          "/sdk-symbols.json", "application/json; charset=utf-8",
+          "/views.mjs", "text/javascript; charset=utf-8",
+          "/icons.mjs", "text/javascript; charset=utf-8",
+          "/workbench.css", "text/css; charset=utf-8");
   static final long MAX_CONTENT = 64L * 1024 * 1024;
   private static final long MAX_MULTIPART = MAX_CONTENT + 64 * 1024;
   private static final int MAX_HEADERS = 16 * 1024;
   private static final int MAX_ACTIVITY = 32;
-  private final Scanner scanner;
-  private final ScannerFileProvider files = new ScannerFileProvider();
-  private final java.util.concurrent.atomic.AtomicLong nextExtensionVersion =
-      new java.util.concurrent.atomic.AtomicLong(System.currentTimeMillis());
+  private static final Duration DEFAULT_CHECK = Duration.ofSeconds(10);
+  private static final Duration LONGEST_CHECK = Duration.ofSeconds(30);
+  /** Backend sources shown alongside the running example. */
+  private static final Map<String, String> SOURCES =
+      Map.of(
+          "/api/registry-source", "Registry.java",
+          "/api/gateway-source", "GatewayReview.java",
+          "/api/decision-source", "DecisionMapping.java",
+          "/api/policy-source", "PolicyFile.java");
+  private final GatewayReview gateway;
+  private final PolicyFile policy;
+  // Quick checks hold an HTTP thread while they wait. Leave threads free for the other pages.
+  private final Semaphore checks = new Semaphore(2);
   private final Path data;
   private final Path ui;
   private final Path examplesFile;
@@ -64,32 +76,17 @@ public final class Registry {
   private volatile ScheduledFuture<?> workerTask;
   private final ScheduledExecutorService worker = Executors.newSingleThreadScheduledExecutor();
 
-  Registry(ScintxClient gateway, Path data, Path ui) throws IOException {
-    this(files -> new ScintxScanner(gateway, files), data, ui);
+  Registry(ScintxClient client, PolicyFile policy, Path data, Path ui) throws IOException {
+    this(client, policy, data, ui,
+        Path.of(System.getenv().getOrDefault("REGISTRY_CATALOG_DIR", "/catalog")),
+        Path.of("/app/samples"));
   }
 
-  Registry(Function<ScannerFileProvider, Scanner> scanners, Path data, Path ui)
+  /** The policy file only explains verdicts. Without one, the registry still makes decisions. */
+  Registry(ScintxClient client, PolicyFile policy, Path data, Path ui, Path catalogDir, Path samplesDir)
       throws IOException {
-    this(
-        scanners,
-        data,
-        ui,
-        Path.of(System.getenv().getOrDefault("REGISTRY_CATALOG_DIR", "/catalog")));
-  }
-
-  Registry(Function<ScannerFileProvider, Scanner> scanners, Path data, Path ui, Path catalogDir)
-      throws IOException {
-    this(scanners, data, ui, catalogDir, Path.of("/app/samples"));
-  }
-
-  /** The scanner reads extension files through the registry's file provider. */
-  Registry(
-      Function<ScannerFileProvider, Scanner> scanners,
-      Path data,
-      Path ui,
-      Path catalogDir,
-      Path samplesDir)
-      throws IOException {
+    this.gateway = new GatewayReview(client);
+    this.policy = policy;
     this.examplesFile = catalogDir.resolve("java.json");
     this.samplesDir = samplesDir;
     // The reference fixture server treats unmatched PURLs as clean.
@@ -106,7 +103,6 @@ public final class Registry {
       referencePurls = null;
     }
     this.ui = ui;
-    this.scanner = scanners.apply(files);
     this.data = Files.createDirectories(data);
     completeReset();
     // A normal request unlinks its spool in finally. Recover files from an interrupted process.
@@ -120,6 +116,9 @@ public final class Registry {
             || !file.getFileName().toString().equals(job.path("id").asText() + ".json"))
           throw new IOException("Invalid job record " + file.getFileName());
         if (!job.has("inputKind") && job.hasNonNull("purl")) job.put("inputKind", "purl");
+        // Earlier versions held some packages as "defer". This registry now calls that a review.
+        boolean renamed = job.path("action").asText().equals("defer");
+        if (renamed) job.put("action", "review");
         boolean legacy = !job.has("activity");
         if (legacy) job.putArray("activity");
         if (job.path("status").asText().equals("awaiting_submission")) {
@@ -127,7 +126,7 @@ public final class Registry {
               .put("reason", "Restart before a usable gateway receipt was saved");
           event(job, "error", "No usable receipt after restart");
           store(job);
-        } else if (legacy) store(job);
+        } else if (legacy || renamed) store(job);
         else jobs.put(job.path("id").asText(), job);
       }
     }
@@ -240,426 +239,17 @@ public final class Registry {
     return submit(new PurlArtifact(purl), null, false);
   }
 
-  // snippet:start scanner
-  /**
-   * OpenJavaesque starts a scan, polls it by external job ID and fetches the result.
-   * {@link ScintxScanner} implements these operations with the Java SDK.
-   */
-  // snippet:start scanner_contract
-  interface Scanner {
-    String getScannerType();
-
-    /** A required scanner that fails keeps the extension inactive (ERRORED). */
-    boolean isRequired();
-
-    /** Whether reported threats block activation (QUARANTINED) rather than only warn. */
-    boolean enforcesThreats();
-
-    boolean isAsync();
-
-    Invocation startScan(Command command) throws ScannerException;
-
-    PollStatus pollStatus(Submission submission) throws ScannerException;
-
-    Result fetchResults(Submission submission) throws ScannerException;
-  // snippet:end scanner_contract
-
-    record Command(long extensionVersionId, String scanId) {}
-
-    record Submission(String externalJobId, Map<String, String> fileHashes) {
-      public Submission {
-        fileHashes = Map.copyOf(fileHashes);
-      }
-    }
-
-    enum PollStatus {
-      SUBMITTED,
-      PROCESSING,
-      COMPLETED,
-      FAILED
-    }
-
-    sealed interface Invocation {
-      record Completed(Result result) implements Invocation {}
-
-      record Submitted(Submission submission) implements Invocation {}
-    }
-
-    final class Result {
-      private final List<Threat> threats;
-      private final String summary;
-      private final boolean malicious;
-
-      private Result(List<Threat> threats, String summary, boolean malicious) {
-        this.threats = List.copyOf(threats);
-        this.summary = summary;
-        this.malicious = malicious;
-      }
-
-      public static Result clean() {
-        return new Result(List.of(), null, false);
-      }
-
-      public static Result withThreats(List<Threat> threats) {
-        return new Result(threats, null, false);
-      }
-
-      public static Result withThreats(List<Threat> threats, String summary) {
-        return new Result(threats, summary, false);
-      }
-
-      public static Result of(List<Threat> threats, String summary, boolean malicious) {
-        return new Result(threats, summary, malicious);
-      }
-
-      public boolean isClean() {
-        return threats.isEmpty();
-      }
-
-      public List<Threat> getThreats() {
-        return threats;
-      }
-
-      public String getSummary() {
-        return summary;
-      }
-
-      public boolean isMalicious() {
-        return malicious;
-      }
-    }
-
-    final class Threat {
-      private final String name, description, severity, filePath, fileHash;
-
-      public Threat(String name, String description, String severity) {
-        this(name, description, severity, null, null);
-      }
-
-      public Threat(
-          String name, String description, String severity, String filePath, String fileHash) {
-        this.name = name;
-        this.description = description;
-        this.severity = severity;
-        this.filePath = filePath;
-        this.fileHash = fileHash;
-      }
-
-      public String getName() {
-        return name;
-      }
-
-      public String getDescription() {
-        return description;
-      }
-
-      public String getSeverity() {
-        return severity;
-      }
-
-      public String getFilePath() {
-        return filePath;
-      }
-
-      public String getFileHash() {
-        return fileHash;
-      }
-    }
-  }
-
-  /** Upstream treats this as transient: the poll handler keeps polling. */
-  static class ScannerException extends Exception {
-    ScannerException(String message, Throwable cause) {
-      super(message, cause);
-    }
-  }
-
-  /** The gateway reported a lifecycle state this scanner does not know. Polling again won't help. */
-  static final class UnrecognizedStateException extends ScannerException {
-    UnrecognizedStateException(String state) {
-      super("Unrecognized gateway lifecycle state: " + state, null);
-    }
-  }
-
-  static final class PolicyConflictException extends ScannerException {
-    PolicyConflictException() {
-      super("Stored policy report disagrees with the terminal submission", null);
-    }
-  }
-
-  /** Resolves an extension version to its file. */
-  static final class ScannerFileProvider {
-    private final Map<Long, ArtifactInput> files = new ConcurrentHashMap<>();
-
-    ArtifactInput getExtensionFile(long extensionVersionId) throws ScannerException {
-      var file = files.get(extensionVersionId);
-      if (file == null)
-        throw new ScannerException("No file for extension version " + extensionVersionId, null);
-      return file;
-    }
-
-    void put(long extensionVersionId, ArtifactInput file) {
-      files.put(extensionVersionId, file);
-    }
-
-    void remove(long extensionVersionId) {
-      files.remove(extensionVersionId);
-    }
-  }
-
-  /** Gateway records displayed alongside the registry's scan result. */
-  record GatewayObservation(Submission snapshot, PolicyReport policyReport) {}
-
-  /** Optional: a scanner that can show the registry the gateway evidence behind its result. */
-  interface GatewayEvidence {
-    Optional<GatewayObservation> observation(String externalJobId);
-
-    void forget(String externalJobId);
-  }
-
-  /**
-   * The Java SDK submits the extension and retrieves the snapshot and policy report.
-   * The scanner maps the verdict, evidence status and rule IDs to poll statuses and threats.
-   */
-  static class ScintxScanner implements Scanner, GatewayEvidence {
-    private final ScintxClient gateway;
-    private final ScannerFileProvider files;
-    private final Map<String, GatewayObservation> observations = new ConcurrentHashMap<>();
-
-    ScintxScanner(ScintxClient gateway, ScannerFileProvider files) {
-      this.gateway = gateway;
-      this.files = files;
-    }
-
-    @Override
-    public String getScannerType() {
-      return "SCINTX";
-    }
-
-    @Override
-    public boolean isRequired() {
-      return true; // Fail closed: an inconclusive SCINTX scan keeps the extension inactive.
-    }
-
-    @Override
-    public boolean enforcesThreats() {
-      return true;
-    }
-
-    @Override
-    public boolean isAsync() {
-      return true;
-    }
-
-    // snippet:start submit
-    @Override
-    public Invocation startScan(Command command) throws ScannerException {
-      ArtifactInput file = files.getExtensionFile(command.extensionVersionId());
-      try {
-        var handle = gateway.submissions().create(file);
-        observations.put(handle.id(), new GatewayObservation(handle.acceptedSnapshot(), null));
-        return new Invocation.Submitted(new Submission(handle.id(), fileHashes(file)));
-      } catch (IOException ex) {
-        throw new ScannerException("SCINTX did not accept the extension file", ex);
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        throw new ScannerException("Interrupted while submitting to SCINTX", ex);
-      }
-    }
-
-    // snippet:end submit
-
-    // snippet:start registry_poll
-    @Override
-    public PollStatus pollStatus(Submission submission) throws ScannerException {
-      String id = submission.externalJobId();
-      try {
-        var handle = gateway.submissions().get(id);
-        var snapshot = handle.fetch();
-        if (!snapshot.isTerminal()) {
-          observations.put(id, new GatewayObservation(snapshot, null));
-          return switch (snapshot.status()) {
-            case ACCEPTED -> PollStatus.SUBMITTED;
-            case RUNNING -> PollStatus.PROCESSING;
-            default -> throw new UnrecognizedStateException(snapshot.statusText());
-          };
-        }
-        var report = handle.fetchPolicyReport();
-        if (!matchesPolicy(snapshot.wire(), report.wire())) {
-          observations.put(id, new GatewayObservation(snapshot, null));
-          throw new PolicyConflictException();
-        }
-        observations.put(id, new GatewayObservation(snapshot, report));
-        // Without a conclusive verdict, reporting the job as FAILED makes a required scanner keep
-        // the extension inactive (ERRORED) instead of passing it.
-        return conclusive(report) ? PollStatus.COMPLETED : PollStatus.FAILED;
-      } catch (IOException ex) {
-        throw new ScannerException("SCINTX status unavailable", ex);
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        throw new ScannerException("Interrupted while polling SCINTX", ex);
-      }
-    }
-
-    // A terminal submission can summarize the policy without embedding its full report.
-    private static boolean matchesPolicy(JsonNode snapshot, JsonNode report) {
-      if (snapshot.has("policyReport") && !snapshot.get("policyReport").equals(report)) return false;
-      for (String field : List.of("policyVerdict", "evidenceStatus")) {
-        if (snapshot.has(field) && !snapshot.get(field).equals(report.get(field))) return false;
-      }
-      var aggregateId = snapshot.at("/aggregateReport/id");
-      return aggregateId.isMissingNode() || !report.has("aggregateReportId")
-          || aggregateId.equals(report.get("aggregateReportId"));
-    }
-
-    // snippet:end registry_poll
-
-    // snippet:start fetch_results
-    /** A failed or refused provider run is a violation upstream. This scanner defers it. */
-    static final String INCOMPLETE_RUN = "provider-run-incomplete";
-
-    static List<TriggeredRule> blocking(PolicyReport policy) {
-      return policy.violations().stream().filter(rule -> !INCOMPLETE_RUN.equals(rule.id())).toList();
-    }
-
-    /** A violation backed by findings, or a satisfied verdict with complete evidence. */
-    static boolean conclusive(PolicyReport policy) {
-      return policy.policyVerdict() == PolicyVerdict.VIOLATED && !blocking(policy).isEmpty()
-          || policy.policyVerdict() == PolicyVerdict.SATISFIED
-              && policy.evidenceStatus() == EvidenceStatus.COMPLETE;
-    }
-
-    /** The rule behind this scanner's outcome, or null for a clean pass. */
-    static String decidingRule(PolicyReport policy) {
-      if (!conclusive(policy))
-        return policy.hasViolation(INCOMPLETE_RUN)
-            ? INCOMPLETE_RUN
-            : policy.unresolvedRules().stream().findFirst().orElse(null);
-      if (policy.policyVerdict() == PolicyVerdict.VIOLATED) return blocking(policy).get(0).id();
-      return policy.hasAnnotation("needs-review") ? "needs-review" : null;
-    }
-
-    static String reason(PolicyReport policy) {
-      String verdict = Objects.toString(policy.policyVerdict().wireValue(), policy.wire().path("policyVerdict").asText());
-      String evidence =
-          Objects.toString(
-              policy.evidenceStatus().wireValue(), policy.wire().path("evidenceStatus").asText());
-      if (!conclusive(policy)) return "Policy " + verdict + " with " + evidence + " evidence";
-      var rules =
-          policy.policyVerdict() == PolicyVerdict.VIOLATED
-              ? blocking(policy)
-              : policy.annotations().stream().filter(rule -> rule.id().equals("needs-review")).toList();
-      if (rules.isEmpty()) return "Policy satisfied with complete provider evidence";
-      var text = new StringJoiner("; ");
-      rules.forEach(rule -> text.add(Objects.requireNonNullElse(rule.description(), rule.id())));
-      return text.toString();
-    }
-
-    /** One threat per cited finding, named by rule, provider and finding ID. */
-    private static void addThreats(List<Threat> threats, TriggeredRule rule, String severity, String hash) {
-      int before = threats.size();
-      for (var match : rule.matches())
-        for (var ref : match.evidence())
-          if (ref.findingId() != null)
-            threats.add(
-                new Threat(
-                    rule.id() + ":" + ref.provider() + ":" + ref.findingId(),
-                    rule.description(),
-                    severity,
-                    null,
-                    hash));
-      if (threats.size() == before)
-        threats.add(new Threat(rule.id(), rule.description(), severity, null, hash));
-    }
-
-    // snippet:start policy_read
-    @Override
-    public Result fetchResults(Submission submission) throws ScannerException {
-      var report = observation(submission.externalJobId()).map(GatewayObservation::policyReport);
-      PolicyReport policy;
-      try {
-        policy =
-            report.isPresent()
-                ? report.get()
-                : gateway.submissions().get(submission.externalJobId()).fetchPolicyReport();
-      } catch (IOException ex) {
-        throw new ScannerException("SCINTX policy report unavailable", ex);
-      } catch (InterruptedException ex) {
-        Thread.currentThread().interrupt();
-        throw new ScannerException("Interrupted while reading the SCINTX policy report", ex);
-      }
-    // snippet:end policy_read
-      String hash = submission.fileHashes().get("sha256");
-      var threats = new ArrayList<Threat>();
-      String summary =
-          "SCINTX "
-              + policy.policy().id()
-              + " "
-              + policy.policy().version()
-              + ": "
-              + reason(policy)
-              + ".";
-      if (!conclusive(policy)) {
-        // The worker reads the first threat's description as the failure detail.
-        threats.add(
-            new Threat(
-                "scintx:" + Objects.requireNonNullElse(decidingRule(policy), "undetermined"),
-                reason(policy),
-                "UNKNOWN"));
-        return Result.withThreats(threats, summary);
-      }
-      // This registry rejects any blocking violation and quarantines a needs-review annotation.
-      var blocking = blocking(policy);
-      if (policy.policyVerdict() == PolicyVerdict.VIOLATED) {
-        blocking.forEach(rule -> addThreats(threats, rule, "CRITICAL", hash));
-        return Result.of(threats, summary, true);
-      }
-      for (var rule : policy.annotations())
-        if (rule.id().equals("needs-review")) addThreats(threats, rule, "HIGH", hash);
-      return threats.isEmpty() ? Result.of(List.of(), summary, false) : Result.withThreats(threats, summary);
-    }
-
-    // snippet:end fetch_results
-
-    @Override
-    public Optional<GatewayObservation> observation(String externalJobId) {
-      return Optional.ofNullable(observations.get(externalJobId));
-    }
-
-    @Override
-    public void forget(String externalJobId) {
-      observations.remove(externalJobId);
-    }
-
-    private static Map<String, String> fileHashes(ArtifactInput file) {
-      if (!(file instanceof DigestArtifact input)) return Map.of();
-      var digest = input.digest();
-      return Map.of(digest.algorithm(), digest.value().toLowerCase(Locale.ROOT));
-    }
-  }
-
-  // snippet:end scanner
-
-  private static Map<String, String> fileHashes(JsonNode job) {
-    var digest = job.path("digest");
-    return digest.isObject()
-        ? Map.of(digest.path("algorithm").asText(), digest.path("value").asText())
-        : Map.of();
-  }
-
   private ObjectNode submit(ArtifactInput artifact, String filename, boolean seeded) throws IOException {
     return submit(artifact, filename, seeded, null);
   }
 
   private ObjectNode submit(ArtifactInput artifact, String filename, boolean seeded, String sha256)
       throws IOException {
-    long extensionVersionId = nextExtensionVersion.incrementAndGet();
     var job =
         JSON
             .createObjectNode()
             .put("id", UUID.randomUUID().toString())
             .put("createdAt", Instant.now().toString())
-            .put("extensionVersionId", extensionVersionId)
             .put("purl", artifact instanceof PurlArtifact purl ? purl.purl() : null)
             .put("filename", filename)
             .put(
@@ -673,12 +263,11 @@ public final class Registry {
             .putNull("reason")
             .putNull("snapshot")
             .putNull("gatewayStatus")
-            .putNull("scannerStatus")
-            .putNull("scannerResult")
-            .putNull("scanStatus")
             .putNull("gatewayPolicyVerdict")
             .putNull("gatewayEvidenceStatus")
             .putNull("policyReport")
+            .putNull("policyRules")
+            .putNull("decision")
             .putNull("rule");
     job.putArray("evidence");
     if (sha256 != null) job.put("contentSha256", sha256);
@@ -691,109 +280,32 @@ public final class Registry {
     store(job);
     ObjectNode next = job.deepCopy();
     // snippet:start receipt
-    files.put(extensionVersionId, artifact);
     try {
-      var invocation =
-          scanner.startScan(new Scanner.Command(extensionVersionId, job.path("id").asText()));
-      if (invocation instanceof Scanner.Invocation.Submitted submitted) {
-        String externalJobId = submitted.submission().externalJobId();
-        next.put("submissionId", externalJobId)
-            .put("status", "pending")
-            .put("scannerStatus", Scanner.PollStatus.SUBMITTED.name());
-        observation(externalJobId)
-            .ifPresent(
-                seen ->
-                    next.put("gatewayStatus", seen.snapshot().statusText())
-                        .set("snapshot", seen.snapshot().wire()));
-        event(next, "submitted", null);
-      } else if (invocation instanceof Scanner.Invocation.Completed completed) {
-        event(next, "submitted", "Synchronous scanner");
-        complete(next, Scanner.PollStatus.COMPLETED, completed.result(), null);
-      }
-    } catch (ScannerException ex) {
-      if (ex.getCause() instanceof AmbiguousSubmissionException) {
-        next.put("status", "ambiguous");
-        next.put("reason", "Gateway receipt unavailable; submission will not be repeated");
-        event(next, "error", "Gateway receipt unavailable");
-      } else if (ex.getCause() instanceof HttpStatusException rejected) {
-        next.put("status", "error")
-            .put("reason", "Gateway rejected submission (HTTP " + rejected.status + ")");
-        event(next, "error", "Gateway rejected submission (HTTP " + rejected.status + ")");
-      } else if (ex.getCause() instanceof InterruptedException) {
-        next.put("status", "ambiguous")
-            .put("reason", "Submission interrupted before a receipt was saved");
-        event(next, "error", "Submission interrupted");
-      } else {
-        next.put("status", "error").put("reason", "Scanner could not start");
-        event(next, "error", "Scanner could not start");
-      }
-    } finally {
-      files.remove(extensionVersionId);
+      var receipt = gateway.submit(artifact);
+      next.put("submissionId", receipt.id()).put("status", "pending")
+          .put("gatewayStatus", receipt.statusText())
+          .set("snapshot", receipt.wire());
+      event(next, "submitted", null);
+    } catch (AmbiguousSubmissionException lost) {
+      // The gateway may have accepted it. Sending it again could start a second scan.
+      next.put("status", "ambiguous")
+          .put("reason", "Gateway receipt unavailable; submission will not be repeated");
+      event(next, "error", "Gateway receipt unavailable");
+    } catch (HttpStatusException rejected) {
+      String reason = "Gateway rejected submission (HTTP " + rejected.status + ")";
+      next.put("status", "error").put("reason", reason);
+      event(next, "error", reason);
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      next.put("status", "ambiguous").put("reason", "Submission interrupted before a receipt was saved");
+      event(next, "error", "Submission interrupted");
+    } catch (IOException unavailable) {
+      next.put("status", "error").put("reason", "Submission could not start");
+      event(next, "error", "Submission could not start");
     }
     if (!save(next)) throw new RequestError(409, "Submission was reset");
     return next;
     // snippet:end receipt
-  }
-
-  private Optional<GatewayObservation> observation(String externalJobId) {
-    return scanner instanceof GatewayEvidence evidence
-        ? evidence.observation(externalJobId)
-        : Optional.empty();
-  }
-
-  // snippet:start decision
-  /** Publication outcomes for a finished scan. */
-  enum ScanStatus {
-    PASSED,
-    QUARANTINED,
-    REJECTED,
-    ERRORED
-  }
-
-  /**
-   * A required scanner failure leaves the extension inactive. When enforcement is enabled,
-   * the registry rejects malicious results and quarantines other threats for review.
-   */
-  static ScanStatus completeScan(Scanner scanner, Scanner.PollStatus status, Scanner.Result result) {
-    if (status == Scanner.PollStatus.FAILED)
-      return scanner.isRequired() ? ScanStatus.ERRORED : ScanStatus.PASSED;
-    if (result.isClean() || !scanner.enforcesThreats()) return ScanStatus.PASSED;
-    return result.isMalicious() ? ScanStatus.REJECTED : ScanStatus.QUARANTINED;
-  }
-
-  static String registryAction(ScanStatus status) {
-    return switch (status) {
-      case PASSED -> "allow";
-      case QUARANTINED -> "review";
-      case REJECTED -> "deny";
-      case ERRORED -> "defer";
-    };
-  }
-
-  // snippet:end decision
-
-  static ArrayNode evidence(Submission scan) {
-    var evidence = JSON.createArrayNode();
-    for (var c : scan.checks()) {
-      var report = c.report();
-      var check = c.check();
-      var ref =
-          evidence
-              .addObject()
-              .put("provider", report.provider())
-              .put("providerRunId", report.providerRunId())
-              .put("reportId", report.id())
-              .put("capability", c.capability())
-              .put("capabilityStatus", c.coverage().statusText())
-              .put("check", c.name())
-              .put("status", check.statusText());
-      if (check.error().isPresent()) ref.set("error", check.wire().get("error"));
-      var findings = ref.putArray("findings");
-      if (!check.isEvaluated()) continue;
-      for (var finding : check.findings())
-        findings.addObject().put("id", finding.id()).put("severity", finding.severity());
-    }
-    return evidence;
   }
 
   static boolean matchesArtifact(JsonNode job, JsonNode artifact) {
@@ -807,80 +319,68 @@ public final class Registry {
         && job.path("contentSha256").asText().equals(artifact.at("/contentMeta/sha256").textValue());
   }
 
-  private void complete(
-      ObjectNode next, Scanner.PollStatus polled, Scanner.Result result, String errorDetail) {
-    var scanStatus = completeScan(scanner, polled, result);
-    String action = registryAction(scanStatus);
-    String externalJobId = next.path("submissionId").textValue();
-    var seen = externalJobId == null ? Optional.<GatewayObservation>empty() : observation(externalJobId);
-    var snapshot = seen.map(GatewayObservation::snapshot);
+  /** Save the gateway's result first, then this registry's decision about it. */
+  private void complete(ObjectNode next, Submission snapshot, PolicyReport report) {
+    recordGateway(next, new Assessment(snapshot, report));
     // snippet:start verify
-    var policy = seen.map(GatewayObservation::policyReport);
-    if (scanStatus == ScanStatus.PASSED && scanner instanceof GatewayEvidence
-        && (snapshot.isEmpty() || policy.isEmpty()
-            || !matchesArtifact(next, snapshot.get().wire().path("artifact"))
-            || !matchesArtifact(next, policy.get().wire().path("artifact")))) {
+    var result = DecisionMapping.decide(report);
+    // Publish only the package that SCINTX checked.
+    if (result.decision() == DecisionMapping.Decision.PUBLISH
+        && (!matchesArtifact(next, snapshot.wire().path("artifact"))
+            || !matchesArtifact(next, report.wire().path("artifact")))) {
       next.put("status", "error").put("visible", false).putNull("action")
           .put("reason", "Cannot verify the scanned artifact");
       event(next, "error", "Artifact identity mismatch");
-      ((GatewayEvidence) scanner).forget(externalJobId);
       return;
     }
-    next.put("status", "terminal")
-        .put("action", action)
-        .put("visible", scanStatus == ScanStatus.PASSED)
-        .put("scanStatus", scanStatus.name())
-        .put("scannerStatus", polled.name());
     // snippet:end verify
-    next.put(
-        "reason",
-        policy.map(ScintxScanner::reason)
-            .orElse(errorDetail != null ? errorDetail : "Scanner finished: " + scanStatus));
-    next.put(
-        "rule",
-        policy.isPresent()
-            ? ScintxScanner.decidingRule(policy.get())
-            : scanStatus.name().toLowerCase(Locale.ROOT));
-    next.put("gatewayPolicyVerdict", policy.map(p -> p.wire().path("policyVerdict").asText()).orElse(null));
-    next.put(
-        "gatewayEvidenceStatus", policy.map(p -> p.wire().path("evidenceStatus").asText()).orElse(null));
-    next.set("policyReport", policy.map(PolicyReport::wire).orElse(null));
-    snapshot.ifPresent(
-        terminal ->
-            next.put("gatewayStatus", terminal.statusText())
-                .<ObjectNode>set("snapshot", terminal.wire())
-                .set("evidence", evidence(terminal)));
-    var summary =
-        JSON
-            .createObjectNode()
-            .put("type", scanner.getScannerType())
-            .put("reportCount", snapshot.map(s -> s.reports().size()).orElse(0))
-            .put("findingCount", snapshot.map(s -> s.findings().size()).orElse(0))
-            .put("scanStatus", scanStatus.name());
-    if (result != null) {
-      summary.put("malicious", result.isMalicious());
-      summary.put("summary", result.getSummary() != null ? result.getSummary() : scanStatus.name());
-      var threats = summary.putArray("threats");
-      for (var threat : result.getThreats())
-        threats
-            .addObject()
-            .put("name", threat.getName())
-            .put("severity", threat.getSeverity())
-            .put("description", threat.getDescription());
-    } else summary.put("summary", "Scanner failed: " + Objects.toString(errorDetail, "no details"));
-    next.set("scannerResult", summary);
-    event(next, "decision", action);
-    if (externalJobId != null && scanner instanceof GatewayEvidence evidence)
-      evidence.forget(externalJobId);
+    next.put("status", "terminal")
+        .put("action", result.decision().action)
+        .put("visible", result.decision() == DecisionMapping.Decision.PUBLISH)
+        .put("reason", result.reason())
+        .put("rule", result.rule())
+        .set("decision", decision(result).put("at", Instant.now().toString()));
+    event(next, "decision", result.decision().action);
   }
 
-  /** Retrieve the first threat for the failure details. */
-  private Scanner.Result failureResult(Scanner.Submission submission) {
-    try {
-      return scanner.fetchResults(submission);
-    } catch (ScannerException ex) {
-      return null;
-    }
+  private void recordGateway(ObjectNode target, Assessment result) {
+    var snapshot = result.submission();
+    var report = result.policyReport();
+    target.put("gatewayStatus", snapshot.statusText())
+        .put("gatewayPolicyVerdict", report.wire().path("policyVerdict").asText())
+        .put("gatewayEvidenceStatus", report.wire().path("evidenceStatus").asText());
+    target.set("snapshot", snapshot.wire());
+    target.set("summary", GatewayReview.summary(result));
+    target.set("evidence", GatewayReview.evidence(snapshot));
+    target.set("policyReport", report.wire());
+    target.set("policyRules", policy == null
+        ? JSON.createObjectNode().put("available", false) : policy.marks(report));
+  }
+
+  private static ObjectNode decision(DecisionMapping.Result result) {
+    return JSON.createObjectNode()
+        .put("byVerdict", result.byVerdict().action)
+        .put("action", result.decision().action)
+        .put("basis", result.basis().name().toLowerCase(Locale.ROOT))
+        .put("rule", result.rule())
+        .put("reason", result.reason());
+  }
+
+  /** Keep the evidence but stop: nobody should act on a state or report this registry can't trust. */
+  private void stop(ObjectNode next, Submission snapshot, String reason) throws IOException {
+    next.put("status", "error").put("reason", reason).put("visible", false).putNull("action")
+        .put("gatewayStatus", snapshot.statusText())
+        .set("snapshot", snapshot.wire());
+    next.set("evidence", GatewayReview.evidence(snapshot));
+    event(next, "error", reason);
+    save(next);
+  }
+
+  /** Repeating these reads would fail the same way. */
+  private static boolean permanent(IOException failure) {
+    return failure instanceof ProtocolException
+        || failure instanceof HttpStatusException http
+            && http.status < 500 && http.status != 408 && http.status != 429;
   }
 
   private void poll(ObjectNode job) throws IOException, InterruptedException {
@@ -898,50 +398,17 @@ public final class Registry {
     recordPoll(pending);
     if (!save(pending)) return;
     var next = pending.deepCopy();
-    var submission = new Scanner.Submission(submissionId, fileHashes(job));
-    Scanner.PollStatus status;
     // snippet:start scan_job
-    // Fetch the result once the scanner reports completion.
+    GatewayReview.Observation seen;
     try {
-      status = scanner.pollStatus(submission);
-      next.remove(List.of("retryAt", "readFailures"));
-      switch (status) {
-        case COMPLETED -> complete(next, status, scanner.fetchResults(submission), null);
-        case FAILED -> {
-          var detail = failureResult(submission);
-          complete(
-              next,
-              status,
-              detail,
-              detail == null || detail.isClean() ? null : detail.getThreats().get(0).getDescription());
-        }
-        default -> {}
-      }
-    } catch (UnrecognizedStateException | PolicyConflictException ex) {
-      String reason =
-          ex instanceof PolicyConflictException
-              ? ex.getMessage()
-              : "Unrecognized gateway lifecycle state";
-      next.put("status", "error").put("reason", reason).put("visible", false).putNull("action");
-      event(next, "error", reason);
-      observation(submissionId)
-          .ifPresent(
-              seen ->
-                  next.put("gatewayStatus", seen.snapshot().statusText())
-                      .<ObjectNode>set("snapshot", seen.snapshot().wire())
-                      .set("evidence", evidence(seen.snapshot())));
-      save(next);
-      if (scanner instanceof GatewayEvidence evidence) evidence.forget(submissionId);
+      seen = gateway.read(submissionId);
+    } catch (GatewayReview.ReportConflictException conflict) {
+      stop(next, conflict.snapshot, conflict.getMessage());
       return;
-    } catch (ScannerException ex) {
-      if (ex.getCause() instanceof InterruptedException interrupted) throw interrupted;
-      var cause = ex.getCause();
-      if (cause instanceof ProtocolException
-          || (cause instanceof HttpStatusException api
-              && api.status < 500 && api.status != 408 && api.status != 429)) {
+    } catch (IOException unavailable) {
+      if (permanent(unavailable)) {
         next.put("status", "error").put("visible", false).putNull("action")
             .put("reason", "Gateway rejected status read or returned invalid evidence");
-        if (scanner instanceof GatewayEvidence evidence) evidence.forget(submissionId);
       } else {
         int failures = Math.min(6, pending.path("readFailures").asInt() + 1);
         next.put("readFailures", failures)
@@ -951,17 +418,24 @@ public final class Registry {
       save(next);
       return;
     }
-    // snippet:end scan_job
-    if (next.path("status").asText().equals("terminal")) {
+    next.remove(List.of("retryAt", "readFailures"));
+    var snapshot = seen.snapshot();
+    if (seen.policy() != null) {
+      complete(next, snapshot, seen.policy());
       save(next);
       return;
     }
-    var seen = observation(submissionId);
-    String gatewayStatus = seen.map(o -> o.snapshot().statusText()).orElse(null);
-    if (!pending.has("retryAt") && Objects.equals(gatewayStatus, job.path("gatewayStatus").textValue())
-        && status.name().equals(job.path("scannerStatus").textValue())) return;
-    next.put("scannerStatus", status.name()).put("gatewayStatus", gatewayStatus);
-    seen.ifPresent(o -> next.set("snapshot", o.snapshot().wire()));
+    // snippet:end scan_job
+    switch (snapshot.status()) {
+      case ACCEPTED, RUNNING -> {}
+      default -> {
+        stop(next, snapshot, "Unrecognized gateway lifecycle state");
+        return;
+      }
+    }
+    if (!pending.has("retryAt")
+        && snapshot.statusText().equals(job.path("gatewayStatus").textValue())) return;
+    next.put("gatewayStatus", snapshot.statusText()).set("snapshot", snapshot.wire());
     save(next);
   }
 
@@ -1047,6 +521,7 @@ public final class Registry {
       row.put("visible", job.path("visible").asBoolean());
       var snapshot = job.path("snapshot");
       row.set("gatewayStatus", snapshot.get("status"));
+      row.set("gatewayPolicyVerdict", job.get("gatewayPolicyVerdict"));
       String label = job.path("purl").textValue();
       if (label == null) label = job.path("filename").textValue();
       var digest = job.path("digest");
@@ -1081,8 +556,8 @@ public final class Registry {
     for (Path candidate :
         List.of(
             Path.of("registry.html"),
-            Path.of("ui/m2/registry.html"),
-            Path.of("../../../ui/m2/registry.html")))
+            Path.of("ui/openjavaesque/registry.html"),
+            Path.of("../../../ui/openjavaesque/registry.html")))
       if (Files.isRegularFile(candidate)) return candidate;
     return Path.of("/app/registry.html");
   }
@@ -1116,15 +591,15 @@ public final class Registry {
   }
 
   // snippet:start input
-  private ObjectNode submitJson(InputStream body, boolean seeded) throws IOException {
-    JsonNode input = readJson(body);
+  /** Build the SDK artifact for one package URL or digest. */
+  private ArtifactInput artifact(JsonNode input) throws RequestError {
     if (input == null || !input.isObject() || input.size() != 1)
       throw new RequestError(400, "Expected exactly one purl or digest");
     if (input.path("purl").isTextual() && !input.path("purl").textValue().isBlank()) {
       String purl = input.get("purl").textValue();
       if (referencePurls != null && !referencePurls.contains(purl))
         throw new RequestError(422, "Choose a package URL from the official M2 samples");
-      return submit(new PurlArtifact(purl), null, seeded);
+      return new PurlArtifact(purl);
     }
     var value = input.path("digest");
     if (!value.isObject()
@@ -1132,18 +607,133 @@ public final class Registry {
         || !value.path("algorithm").isTextual()
         || !value.path("value").isTextual())
       throw new RequestError(400, "Expected a nonblank purl or a digest with algorithm and value");
-    DigestArtifact digest;
     try {
-      digest =
-          new DigestArtifact(
-              value.get("algorithm").textValue(),
-              value.get("value").textValue().toLowerCase(Locale.ROOT));
+      return new DigestArtifact(
+          value.get("algorithm").textValue(), value.get("value").textValue().toLowerCase(Locale.ROOT));
     } catch (IllegalArgumentException invalid) {
       throw new RequestError(400, "Invalid digest algorithm, length or hexadecimal value");
     }
-    return submit(digest, null, seeded);
   }
   // snippet:end input
+
+  /**
+   * Check a package without publishing it. Nothing is saved. If the deadline passes, the response
+   * carries the submission ID so the same check can be resumed.
+   */
+  private void quickCheck(HttpExchange ex) throws IOException {
+    if (!(readJson(ex.getRequestBody()) instanceof ObjectNode input))
+      throw new RequestError(400, "Expected a JSON object");
+    var limit = input.remove("deadlineMs");
+    if (limit != null && (!limit.canConvertToExactIntegral() || !limit.canConvertToLong()
+        || limit.longValue() < 1 || limit.longValue() > LONGEST_CHECK.toMillis()))
+      throw new RequestError(400, "Choose a deadline from 1 to " + LONGEST_CHECK.toMillis() + " ms");
+    var deadline = limit == null ? DEFAULT_CHECK : Duration.ofMillis(limit.longValue());
+    boolean resuming = input.has("submissionId");
+    var requested = input.remove("strategy");
+    String strategy = requested == null ? (resuming ? "resume" : "evaluate") : requested.asText();
+    if (resuming != (strategy.equals("resume") || strategy.equals("poll_once")))
+      throw new RequestError(400, "Choose a strategy for this input");
+    String id = input.path("submissionId").textValue();
+    if (resuming && (input.size() != 1 || id == null || !id.matches("submission-[0-9a-f]{32}")))
+      throw new RequestError(400, "Expected one submission ID to resume");
+    var artifact = resuming ? null : artifact(input);
+    if (!checks.tryAcquire()) throw new RequestError(429, "Two checks are already running");
+    var page = JSON.createObjectNode().put("strategy", strategy);
+    var activity = new GatewayTrace.Activity(strategy);
+    try (activity) {
+      var wait = new WaitOptions(deadline, GatewayReview.POLL);
+      GatewayReview.Check done;
+      switch (strategy) {
+        case "evaluate_sync" -> done = limit == null
+            ? gateway.evaluateSync(artifact) : gateway.evaluate(artifact, deadline, null);
+        case "evaluate" -> {
+          // snippet:start quick_check
+          done = gateway.evaluate(artifact, deadline,
+              assessment -> page.put("callbackAt", activity.callback()));
+          // snippet:end quick_check
+        }
+        case "background" -> done = gateway.backgroundCheck(artifact, wait);
+        case "run_scan" -> done = gateway.runScan(artifact, wait);
+        case "handle_wait" ->
+            done = gateway.handleWait(artifact, wait, scan -> page.put("callbackAt", activity.callback()));
+        case "resume" -> done = gateway.resume(id, deadline);
+        case "poll_once" -> {
+          var read = gateway.pollOnce(id, scan -> page.put("callbackAt", activity.callback()));
+          if (read.policy() == null) {
+            page.put("completed", false).put("pending", true)
+                .put("submissionId", id).put("gatewayStatus", read.snapshot().statusText())
+                .put("reason", "The scan is not terminal. Check again or resume by ID.");
+            json(ex, 202, activity.finish(page, "pending"));
+            return;
+          }
+          done = gateway.withProviders(new Assessment(read.snapshot(), read.policy()));
+        }
+        default -> throw new RequestError(400, "Unknown check strategy");
+      }
+      var result = done.result();
+      page.put("completed", true).put("submissionId", result.submission().id());
+      recordGateway(page, result);
+      var providers = page.putArray("providers");
+      done.aggregate().providers().forEach(providers::add);
+      page.set("decision", decision(DecisionMapping.decide(result.policyReport())));
+      json(ex, 200, activity.finish(page, "decision"));
+    }
+    // snippet:start timeout_catches
+    catch (PollTimeoutException waitTimeout) {
+      page.setAll(timedOut("poll", waitTimeout.submissionId, waitTimeout.submission));
+      json(ex, 202, activity.finish(page, "timeout"));
+    } catch (RequestTimeoutException requestTimeout) {
+      page.setAll(timedOut("request", requestTimeout.submissionId, requestTimeout.submission));
+      json(ex, 202, activity.finish(page, "timeout"));
+    }
+    // snippet:end timeout_catches
+    // snippet:start submission_errors
+    catch (HttpStatusException rejected) {
+      int status = rejected.status == 422 || rejected.status == 404 ? rejected.status : 502;
+      String reason = "Gateway rejected the request (HTTP " + rejected.status + ")";
+      var error = JSON.createObjectNode().put(status == 422 ? "error" : "reason", reason);
+      json(ex, status, error.put("kind", rejected.status < 500 ? "rejected" : "unavailable"));
+    } catch (AmbiguousSubmissionException lost) {
+      json(ex, 502, message("Gateway receipt unavailable. Submission will not be repeated.")
+          .put("kind", "ambiguous"));
+    }
+    // snippet:end submission_errors
+    catch (GatewayReview.ReportConflictException conflict) {
+      throw new RequestError(502, conflict.getMessage());
+    } catch (org.eclipse.scintx.sdk.GatewayException unavailable) {
+      throw new RequestError(502, "Gateway unavailable or returned invalid evidence");
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      throw new RequestError(503, "The registry is stopping");
+    } finally {
+      checks.release();
+    }
+  }
+
+  // snippet:start timeout
+  /** Either the polling budget or one request can expire. Resume only when we have an ID. */
+  private static ObjectNode timedOut(String kind, String submissionId, Submission last) throws RequestError {
+    String reason = kind.equals("request") ? "A gateway request timed out." : "The wait timed out.";
+    if (submissionId == null) throw new RequestError(504, reason + " No receipt was received.");
+    return JSON.createObjectNode()
+        .put("completed", false)
+        .put("timeout", kind)
+        .put("submissionId", submissionId)
+        .put("gatewayStatus", last == null ? null : last.statusText())
+        .put("reason", reason + " Resume by ID to check the result.");
+  }
+  // snippet:end timeout
+
+  private ObjectNode gatewayStatus() {
+    try {
+      return gateway.status().put("reachable", true);
+    } catch (IOException unavailable) {
+      return JSON.createObjectNode().put("reachable", false);
+    } catch (InterruptedException stopped) {
+      Thread.currentThread().interrupt();
+      return JSON.createObjectNode().put("reachable", false);
+    }
+  }
 
   private static final Pattern PARAM =
       Pattern.compile(
@@ -1442,18 +1032,28 @@ public final class Registry {
         json(ex, 200, envelope);
         return;
       }
-      if (ex.getRequestMethod().equals("GET") && path.equals("/api/registry-source")) {
-        for (Path source :
-            List.of(
-                Path.of("/app/Registry.java"),
-                Path.of("Registry.java"),
-                Path.of("backends/java/m2/Registry.java"),
-                Path.of("../scintx-sdk-demos/backends/java/m2/Registry.java"))) {
+      if (ex.getRequestMethod().equals("GET") && SOURCES.containsKey(path)) {
+        String name = SOURCES.get(path);
+        for (Path source : List.of(Path.of("/app", name), Path.of(name), Path.of("backends/java/m2", name))) {
           if (!Files.isRegularFile(source)) continue;
           sendFile(ex, source, "text/plain; charset=utf-8");
           return;
         }
         json(ex, 404, message("Registry source unavailable"));
+        return;
+      }
+      if (ex.getRequestMethod().equals("GET") && path.equals("/api/policy")) {
+        json(ex, policy == null ? 404 : 200, policy == null ? message("Policy file unavailable") : policy.json());
+        return;
+      }
+      if (ex.getRequestMethod().equals("GET") && path.equals("/api/gateway")) {
+        json(ex, 200, gatewayStatus());
+        return;
+      }
+      if (ex.getRequestMethod().equals("POST") && path.equals("/api/check")) {
+        String type = Objects.toString(headers.getFirst("Content-Type"), "").split(";", 2)[0].trim();
+        if (!type.equalsIgnoreCase("application/json")) throw new RequestError(415, "Use application/json");
+        quickCheck(ex);
         return;
       }
       if (ex.getRequestMethod().equals("GET") && ui != null && UI_ASSETS.containsKey(path)) {
@@ -1518,7 +1118,7 @@ public final class Registry {
       String type = header.split(";", 2)[0].trim();
       ObjectNode job;
       boolean seeded = seedRequest(ex.getRequestHeaders().getFirst("X-Scintx-Seed"));
-      if (type.equalsIgnoreCase("application/json")) job = submitJson(ex.getRequestBody(), seeded);
+      if (type.equalsIgnoreCase("application/json")) job = submit(artifact(readJson(ex.getRequestBody())), null, seeded);
       else if (type.equalsIgnoreCase("multipart/form-data"))
         job = submitMultipart(ex, header, seeded);
       else throw new RequestError(415, "Use application/json or multipart/form-data");
@@ -1541,17 +1141,21 @@ public final class Registry {
     // snippet:start client
     var env = System.getenv();
     String token = env.getOrDefault("SCINTX_TOKEN", "");
-    var gateway =
-        new ScintxClient(
-            Config.builder(env.getOrDefault("SCINTX_BASE_URL", "http://gateway:8080"))
-                .token(token.isEmpty() ? null : token)
-                .timeout(Duration.ofSeconds(10))
-                .maxRetries(2)
-                .allowInsecureHttp(Boolean.parseBoolean(env.get("SCINTX_ALLOW_INSECURE_HTTP")))
-                .build());
+    var config = Config.builder(env.getOrDefault("SCINTX_BASE_URL", "http://gateway:8080"))
+        .token(token.isEmpty() ? null : token)
+        .timeout(Duration.ofSeconds(10))
+        .uploadTimeout(Duration.ofSeconds(60))
+        .maxRetries(2)
+        .allowInsecureHttp(Boolean.parseBoolean(env.get("SCINTX_ALLOW_INSECURE_HTTP")))
+        .build();
+    // Pass our own HTTP client so the demo can show the SDK's calls in Activity.
+    var trace = new GatewayTrace(config);
+    var gateway = new ScintxClient(config, trace);
+    Path policy = Path.of(env.getOrDefault("SCINTX_POLICY_FILE", "/app/policy.yaml"));
     var registry =
         new Registry(
             gateway,
+            Files.isRegularFile(policy) ? PolicyFile.read(policy) : null,
             Path.of(env.getOrDefault("DATA_DIR", "/data")),
             defaultUi(env.get("REGISTRY_UI")));
     // snippet:end client
@@ -1570,6 +1174,7 @@ public final class Registry {
                   registry.worker.shutdownNow();
                   http.shutdownNow();
                   gateway.close();
+                  trace.close();
                 }));
     registry.workerTask = registry.worker.scheduleWithFixedDelay(registry::tick, 0, 250, TimeUnit.MILLISECONDS);
     // snippet:end shutdown
